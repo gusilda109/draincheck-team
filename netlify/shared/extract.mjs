@@ -1,6 +1,9 @@
 // Receipt classification and subscription detection
 
 const KNOWN_SERVICES = {
+  'яндекс плюс': { name: 'Яндекс Плюс', category: 'Entertainment' },
+  'yandex plus': { name: 'Яндекс Плюс', category: 'Entertainment' },
+  'hirehi': { name: 'HireHi', category: 'Productivity' },
   'netflix': { name: 'Netflix', category: 'Entertainment' },
   'hulu': { name: 'Hulu', category: 'Entertainment' },
   'disney+': { name: 'Disney+', category: 'Entertainment' },
@@ -124,7 +127,18 @@ function parseMoney(text) {
   return candidates(text)[0] ?? null;
 }
 
+const RUSSIAN_MONTHS = ['янв', 'фев', 'мар', 'апр', 'ма[йя]', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const RUSSIAN_DATE = new RegExp(
+  `(?<!\\d)(\\d{1,2})\\s+(${RUSSIAN_MONTHS.join('|')})[а-яё]*\\.?\\s+(\\d{4})(?!\\d)`, 'i',
+);
+
 function readDate(text) {
+  const russian = RUSSIAN_DATE.exec(text);
+  if (russian) {
+    const [, day, month, year] = russian;
+    const index = RUSSIAN_MONTHS.findIndex(prefix => new RegExp(`^${prefix}$`, 'i').test(month));
+    return readDate(`${year}-${String(index + 1).padStart(2, '0')}-${day.padStart(2, '0')}`);
+  }
   const match = /\b(\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{1,2}\.\d{1,2}\.\d{4})\b/i.exec(text);
   if (!match) return null;
   let input = match[1];
@@ -139,31 +153,38 @@ function readDate(text) {
   return iso;
 }
 
-function identifyService(from, subject) {
+function knownProduct(value) {
+  const text = value.toLowerCase();
+  return SERVICES.find(([keyword]) => {
+    const index = text.indexOf(keyword);
+    return index >= 0 && !/[\p{L}\p{N}]/u.test(text[index - 1] ?? '')
+      && !/[\p{L}\p{N}]/u.test(text[index + keyword.length] ?? '');
+  })?.[1];
+}
+
+function identifyService(from, subject, body, tariff) {
   const sender = from.match(/[\w.+-]+@([\w.-]+)/)?.[1]?.toLowerCase() ?? '';
   const domainLabels = sender.split('.');
   const senderService = SERVICES.find(([keyword]) =>
     sender === keyword || sender.endsWith(`.${keyword}`) || domainLabels.includes(keyword));
-  const title = subject.toLowerCase();
-  const subjectService = SERVICES.find(([keyword]) => {
-    const index = title.indexOf(keyword);
-    return index >= 0 && !/[a-z\d]/.test(title[index - 1] ?? '')
-      && !/[a-z\d]/.test(title[index + keyword.length] ?? '');
-  });
+  const product = body.split(/\r?\n/)
+    .filter(line => /^\s*(?:подписка\s+|subscription\s+(?:for\s+)?)/i.test(line))
+    .map(knownProduct).find(Boolean);
   const fromName = from.match(/^\s*"?([^<"@]+)"?\s*</)?.[1]?.trim();
-  return subjectService?.[1] ?? senderService?.[1] ?? (sender && {
+  return knownProduct(subject) ?? knownProduct(tariff ?? '') ?? product ?? senderService?.[1] ?? (sender && {
     name: fromName && !/^(?:billing|payments|support|no.?reply|receipts)$/i.test(fromName)
       ? fromName.slice(0, 80) : sender,
     category: 'Other',
   });
 }
 
-function extractFrequency(text) {
+function extractFrequency(text, tariff) {
   if (/\b(?:annual(?:ly)?|yearly|(?:every|per) year)\b|\/yr\b|ежегод|годов|раз в год/i.test(text)) return 'Yearly';
   if (/\b(?:quarterly|every (?:3|three) months)\b|ежеквартал/i.test(text)) return 'Quarterly';
   if (/\b(?:monthly|(?:every|per) month)\b|\/mo\b|ежемесяч|раз в месяц/i.test(text)) return 'Monthly';
   if (/\b(?:weekly|(?:every|per) week)\b|\/wk\b|еженедел/i.test(text)) return 'Weekly';
-  return null;
+  const period = /(?:^|[^\p{L}\p{N}])1\s+(год|квартал|месяц|недел[яю])(?=$|[^\p{L}\p{N}])/iu.exec(tariff ?? '')?.[1]?.toLowerCase();
+  return { год: 'Yearly', квартал: 'Quarterly', месяц: 'Monthly', неделя: 'Weekly', неделю: 'Weekly' }[period] ?? null;
 }
 
 const RECURRING = /\b(?:subscription|membership|recurring|auto[- ]?renew|billing cycle|renewal|renews|monthly plan|annual plan)\b|подписк|автопродлен/i;
@@ -171,7 +192,7 @@ const ONE_TIME = /\b(?:one[- ]time|rental|your order|gift card|day pass)\b|ра�
 const FAILED = /\b(?:payment failed|payment declined|charge declined|unable to charge|could not process|past due)\b|плат[её]ж отклон|не удалось списать/i;
 const CANCELLED = /\b(?:(?:subscription|membership|plan) (?:was |has been |is )?cancell?ed|cancell?ed your (?:subscription|membership)|cancellation confirmation|subscription ended)\b|подписка отменена/i;
 const UPCOMING = /\b(?:upcoming (?:renewal|charge|payment|invoice)|will (?:renew|be charged)|scheduled payment|renewal reminder|payment due)\b|будет списан|предстоящее списание/i;
-const PAID = /\b(?:amount paid|payment (?:received|successful|confirmed)|(?:was|were) charged|paid on|paid invoice|your receipt|payment receipt|renewed successfully)\b|оплачено|кассовый чек|оплата прошла/i;
+const PAID = /\b(?:amount paid|payment (?:received|successful|confirmed)|(?:was|were) charged|paid on|paid invoice|your receipt|payment receipt|renewed successfully)\b|оплачено|кассовый чек|оплата прошла|оплата(?: подписки)? успешна/i;
 const BILLING = /\b(?:receipt|invoice|payment|charged|billing|renewal|subscription|membership)\b|чек|сч[её]т|оплат|подписк/i;
 const REFUND = /\b(?:refund (?:issued|processed|confirmation)|refunded|credit note)\b|возврат средств/i;
 
@@ -179,10 +200,14 @@ export function parseReceipt(email) {
   const { from = '', subject = '', body = '', snippet = '', messageId } = email;
   const text = `${subject}\n${body || snippet}`;
   if (!BILLING.test(text) || REFUND.test(subject) || !BILLING.test(subject) && !PAID.test(text)) return null;
-  const service = identifyService(from, subject);
+  const content = body || snippet;
+  const tariff = /^[ \t]*\*?(?:тариф|период подписки)\*?[ \t]*:\*?[ \t]*([^\r\n]+)$/im.exec(content)?.[1];
+  const forwardedHeaders = /^(?:fwd?|пересл(?:ано)?)[ \t]*:/i.test(subject) ? content.slice(0, 2400) : '';
+  const originalFrom = /(?:^|[- \t])(?:From|От):[ \t]*([^\r\n]+<[^<>]+>)/im.exec(forwardedHeaders)?.[1];
+  const service = identifyService(originalFrom ?? from, subject, content, tariff);
   if (!service) return null;
   const money = parseMoney(text);
-  const frequency = extractFrequency(text);
+  const frequency = extractFrequency(text, tariff);
   const cancelled = CANCELLED.test(text);
   const failed = FAILED.test(text);
   const upcoming = UPCOMING.test(subject) || UPCOMING.test(text) && !PAID.test(text);
@@ -194,13 +219,14 @@ export function parseReceipt(email) {
 
   const received = new Date(email.date || NaN);
   const receivedAt = Number.isFinite(+received) ? received.toISOString() : '';
+  const forwardedDate = /^[ \t]*(?:Date|Дата):[ \t]*([^\r\n]+)/im.exec(forwardedHeaders)?.[1];
   const paymentDate = /(?:paid on|(?:charge|payment|transaction|receipt) date|дата (?:платежа|оплаты))\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
   const nextDate = /(?:next (?:billing|payment|charge|renewal)(?: date)?|renewal date|renews? on|will be charged on|следующее списание|дата продления)\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
   const transaction = /(?:\b(?:receipt|order|invoice|transaction|payment)\s*(?:id|no\.|number|#)|(?:чек|заказ)\s*№)\s*[:#]?\s*([\w-]{3,48})/i.exec(text)?.[1]?.toLowerCase();
   return {
     service, messageId, kind, recurring: recurring && !oneTime, oneTime, frequency,
     money, transaction: transaction ?? null, receivedAt,
-    date: paymentDate && readDate(paymentDate[1]) || receivedAt.slice(0, 10) || null,
+    date: paymentDate && readDate(paymentDate[1]) || forwardedDate && readDate(forwardedDate) || receivedAt.slice(0, 10) || null,
     nextDate: nextDate && readDate(nextDate[1]),
   };
 }

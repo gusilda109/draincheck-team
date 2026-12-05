@@ -107,3 +107,30 @@ test('demo passes synthetic receipts through the parser', () => {
   assert.equal(subscriptions.find(result => result.name === 'Figma').status, 'payment_issue');
   assert.ok(subscriptions.every(result => !result.gmail_message_id));
 });
+
+test('keeps forwarded Russian subscription receipts from different services separate', () => {
+  const forwarded = 'Forwarder <forwarder@example.test>';
+  const yandex = mail('yandex-forward', '2026-12-06', 'Fwd: Чек + подарок', [
+    'Date: ср, 25 нояб. 2026 г. в 05:58',
+    'Кассовый чек / Приход',
+    'Подписка Яндекс Плюс 449.00 ₽',
+    'Итого 449.00 ₽',
+    'Подарок на 1 месяц',
+  ].join('\n'), forwarded);
+  const hirehi = mail('hirehi-forward', '2026-12-06', 'Fwd: Подписка активна', [
+    'Date: вт, 11 авг. 2026 г. в 00:40',
+    'Оплата подписки успешна',
+    '*Тариф:* HireHi PRO - 1 месяц',
+    '*Сумма:* 499 ₽',
+  ].join('\n'), forwarded);
+  const subscriptions = Object.fromEntries(extractSubscriptions([yandex, hirehi]).map(item => [item.name, item]));
+  assert.equal(subscriptions['Яндекс Плюс'].price, 449);
+  assert.equal(subscriptions['Яндекс Плюс'].last_charge_date, '2026-11-25');
+  assert.equal(subscriptions['Яндекс Плюс'].frequency, 'Unknown');
+  assert.equal(subscriptions['Яндекс Плюс'].renewal_date, null);
+  assert.equal(subscriptions.HireHi.price, 499);
+  assert.equal(subscriptions.HireHi.total_charges, 1);
+  assert.equal(subscriptions.HireHi.frequency, 'Monthly');
+  assert.equal(subscriptions.HireHi.last_charge_date, '2026-08-11');
+  assert.equal(subscriptions.HireHi.renewal_date, '2026-09-11');
+});
