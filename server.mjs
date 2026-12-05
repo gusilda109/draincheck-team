@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dataDirectory } from './netlify/shared/data-directory.mjs';
 import { readFile } from 'node:fs/promises';
 import authorize from './netlify/functions/auth-google.mjs';
 import callback from './netlify/functions/auth-callback.mjs';
 import me from './netlify/functions/auth-me.mjs';
 import logout from './netlify/functions/auth-logout.mjs';
+import publicMailDemo from './netlify/functions/public-mail-demo.mjs';
 import mailDemo from './netlify/functions/mail-demo.mjs';
 import scan from './netlify/functions/scan.mjs';
 import subscriptions from './netlify/functions/subscriptions.mjs';
@@ -26,15 +26,10 @@ if (!Number.isInteger(minutes) || minutes < 0 || !Number.isInteger(port) || port
   throw new Error('Use a valid PORT and a non-negative integer SYNC_INTERVAL_MINUTES.');
 }
 
-const localDataRoot = {
-  darwin: () => join(homedir(), 'Library', 'Application Support'),
-  win32: () => process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
-};
-const dataRoot = localDataRoot[process.platform]?.() ?? process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share');
-const dataDirectory = process.env.TRACKER_DATA_DIR || join(dataRoot, 'DrainCheck');
+const storage = dataDirectory();
 try {
-  initializeTracker(dataDirectory);
-  initializeOAuth(dataDirectory);
+  initializeTracker(storage);
+  initializeOAuth(storage);
 } catch {
   console.error('Не удалось прочитать локальное хранилище DrainCheck. Проверьте файлы и права доступа.');
   process.exit(1);
@@ -42,7 +37,7 @@ try {
 
 const routes = new Map([
   ['/auth/google', authorize], ['/auth/google/callback', callback], ['/auth/me', me],
-  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions], ['/api/settings', settings], ['/api/setup', setup], ['/api/mail-demo', mailDemo],
+  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions], ['/api/settings', settings], ['/api/setup', setup], ['/api/mail-demo', mailDemo], ['/api/public-mail-demo', publicMailDemo],
 ]);
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 const dist = new URL('./client/dist/', import.meta.url);

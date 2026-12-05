@@ -160,7 +160,7 @@ export function Settings({ account, data, updateInterval, sync, disconnect, work
   );
 }
 
-export default function Tracker({ account, data, demo, mailDemo, sync, working }) {
+export default function Tracker({ account, data, demo, mailDemo, mailProvider, sync, working }) {
   const [showRescan, setShowRescan] = useState(false);
   useEffect(() => {
     if (!showRescan) return;
@@ -173,7 +173,7 @@ export default function Tracker({ account, data, demo, mailDemo, sync, working }
       <header className="page-heading">
         <div>
           <h1>Подписки</h1>
-          <p className="muted">{mailDemo ? `Тестовый ящик Mailpit${data.lastScanned ? ` · проверено писем: ${data.emailsScanned}` : ''}`
+          <p className="muted">{mailDemo ? `Тестовый ящик ${mailProvider}${data.lastScanned ? ` · проверено писем: ${data.emailsScanned}` : ''}`
             : demo ? 'Демо-данные' : `Последнее обновление · ${fullDate(data.lastScanned)}`}</p>
         </div>
         <button className="button primary" disabled={working || data.syncing || data.needsConsent} onClick={() => {

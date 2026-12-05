@@ -49,7 +49,7 @@ function readableBody(part) {
   return [{ mime: part.mimeType, text }];
 }
 
-function htmlAsText(html) {
+export function htmlAsText(html) {
   const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', euro: '€', pound: '£' };
   return html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<\/(?:div|p|tr|li)>|<br\s*\/?>/gi, '\n')

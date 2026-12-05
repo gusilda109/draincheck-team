@@ -6,6 +6,8 @@ import Tracker, { Settings } from './components/Tracker';
 const MODE = new URLSearchParams(window.location.search).get('demo');
 const DEMO = MODE === '1';
 const MAIL_DEMO = MODE === 'mail';
+const PUBLIC_DEMO = MODE === 'public';
+const MAIL_ENDPOINT = PUBLIC_DEMO ? '/api/public-mail-demo' : '/api/mail-demo';
 const EMPTY = { subscriptions: [], lastScanned: null };
 const ANONYMOUS = { authenticated: false, configured: false };
 
@@ -18,7 +20,7 @@ async function request(path, method = 'GET', signal) {
 }
 
 export default function App() {
-  const [account, setAccount] = useState(DEMO || MAIL_DEMO ? ANONYMOUS : null);
+  const [account, setAccount] = useState(DEMO || MAIL_DEMO || PUBLIC_DEMO ? ANONYMOUS : null);
   const [data, setData] = useState(() => DEMO ? demoScan() : EMPTY);
   const [page, setPage] = useState('tracker');
   const [working, setWorking] = useState(false);
@@ -27,7 +29,7 @@ export default function App() {
   const authenticated = account?.authenticated;
 
   useEffect(() => {
-    if (DEMO || MAIL_DEMO) return;
+    if (DEMO || MAIL_DEMO || PUBLIC_DEMO) return;
     const controller = new AbortController();
     request('/auth/me', 'GET', controller.signal).then(setAccount).catch(() => {
       if (!controller.signal.aborted) setError('Не удалось связаться с локальным сервером.');
@@ -36,9 +38,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!MAIL_DEMO) return;
+    if (!MAIL_DEMO && !PUBLIC_DEMO) return;
     const controller = new AbortController();
-    request('/api/mail-demo', 'GET', controller.signal).then(setData).catch(failure => {
+    request(MAIL_ENDPOINT, 'GET', controller.signal).then(setData).catch(failure => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
@@ -82,9 +84,9 @@ export default function App() {
       setData(demoScan());
       return;
     }
-    if (MAIL_DEMO) {
+    if (MAIL_DEMO || PUBLIC_DEMO) {
       setMailNotice(null);
-      void perform(async () => setData(await request('/api/mail-demo')));
+      void perform(async () => setData(await request(MAIL_ENDPOINT)));
       return;
     }
     void perform(async () => {
@@ -114,15 +116,15 @@ export default function App() {
     });
   }
 
-  const showTracker = DEMO || MAIL_DEMO || authenticated;
+  const showTracker = DEMO || MAIL_DEMO || PUBLIC_DEMO || authenticated;
   return (
     <div className="shell">
       <header className="app-header">
         <div className="header-inner">
-          <a href={MAIL_DEMO ? '/?demo=mail' : DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">D</span>DrainCheck</a>
+          <a href={PUBLIC_DEMO ? '/?demo=public' : MAIL_DEMO ? '/?demo=mail' : DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">D</span>DrainCheck</a>
           {showTracker && (
             <nav aria-label="Навигация">
-              {DEMO || MAIL_DEMO ? <a href="/">Подключить Gmail</a> : (
+              {DEMO || MAIL_DEMO || PUBLIC_DEMO ? <a href="/">Подключить Gmail</a> : (
                 <>
                   <button aria-current={page === 'tracker' ? 'page' : undefined} onClick={() => setPage('tracker')}>Подписки</button>
                   <button aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')}>Настройки</button>
@@ -133,6 +135,12 @@ export default function App() {
         </div>
       </header>
       <main className="workspace">
+        {PUBLIC_DEMO && (
+          <section className="mail-demo-toolbar" aria-label="Публичный почтовый адрес">
+            <span>Отправьте вымышленный чек на <strong>{data.address ?? 'тестовый адрес'}</strong></span>
+            <a href="https://mail.tm/" target="_blank" rel="noreferrer">Почта Mail.tm ↗</a>
+          </section>
+        )}
         {MAIL_DEMO && (
           <section className="mail-demo-toolbar" aria-label="Тестовый почтовый ящик">
             <button className="button" disabled={working} onClick={sendTestReceipt}>Отправить тестовый чек</button>
@@ -144,7 +152,7 @@ export default function App() {
         {showTracker ? (
           page === 'settings'
             ? <Settings account={account} data={data} updateInterval={updateInterval} sync={sync} disconnect={disconnect} working={working} />
-            : <Tracker account={account} data={data} demo={DEMO} mailDemo={MAIL_DEMO} sync={sync} working={working} />
+            : <Tracker account={account} data={data} demo={DEMO} mailDemo={MAIL_DEMO || PUBLIC_DEMO} mailProvider={PUBLIC_DEMO ? "Mail.tm" : "Mailpit"} sync={sync} working={working} />
         ) : account ? (
           <Connect account={account} onConfigured={() => setAccount(previous => ({ ...previous, configured: true }))} />
         ) : !error && <p className="loading" role="status">Загрузка…</p>}

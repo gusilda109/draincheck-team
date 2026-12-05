@@ -73,7 +73,7 @@ export default function Connect({ account, onConfigured }) {
           </ol>
         </div>
       )}
-      <div className="demo-links"><a href="/?demo=mail">Демо с тестовой почтой</a><a href="/?demo=1">Демо без почты</a></div>
+      <div className="demo-links"><a href="/?demo=public">Демо с внешней почтой</a><a href="/?demo=mail">Демо с тестовой почтой</a><a href="/?demo=1">Демо без почты</a></div>
     </section>
   );
 }

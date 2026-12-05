@@ -8,6 +8,7 @@
   "scripts": {
     "build": "npm run build --prefix client",
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "mail:public": "node --env-file-if-exists=.env scripts/create-public-inbox.mjs"
   }
 }
