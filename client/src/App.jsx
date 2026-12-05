@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import LoginScreen from './components/LoginScreen';
 import Dashboard from './components/Dashboard';
 
-const DEMO_USER = { authenticated: true, email: 'demo@draincheck.app', demo: true };
+const DEMO_USER = { authenticated: true, email: 'demo@draincheck.example', demo: true };
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -47,5 +47,5 @@ export default function App() {
   }
 
   if (!user) return <LoginScreen onDemo={startDemo} />;
-  return <Dashboard user={user} demo={demo} onLogout={handleLogout} />;
+  return <Dashboard key={demo ? "demo" : "gmail"} user={user} demo={demo} onLogout={handleLogout} />;
 }

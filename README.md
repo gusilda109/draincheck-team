@@ -1,103 +1,50 @@
-# Draincheck
+# DrainCheck · локальный учебный MVP
 
-> See what's draining your wallet. A privacy-first web app that uses **read-only** Gmail access to find your recurring subscriptions and summarize monthly spend — without storing your email.
+Трекер ищет чеки и уведомления о продлении через Gmail API. Он показывает найденные подписки, суммы в исходной валюте и предполагаемую дату следующего списания. Список можно обновить вручную. Для показа работы приложения есть демо с синтетическими письмами.
 
-**🔗 Live demo (no login):** https://draincheck-demo-kp.netlify.app/?demo=1
+## Запуск демо
 
-**One-sentence description:** Draincheck scans Gmail (read-only) for receipts and renewals, identifies recurring subscriptions vs. one-time purchases across 90+ known services, and shows a clean dashboard of monthly spend by category.
+Требуется Node.js 24 LTS и npm. Выполните из корня этого локального клона:
 
-## ▶ Try it now — no login required
-
-**Open the app and click "Explore the live demo"** (or visit `/?demo=1`). The full dashboard loads with **fictional sample data** — no Google account, no backend, nothing to install. This is the fastest way to see what Draincheck does.
-
-> The demo is clearly badged **"Demo data"** and uses made-up subscriptions (Netflix, Adobe, Spotify, a gym with a failed payment, a cancelled Disney+, two one-time purchases…). No real personal data is involved.
-
-## The problem
-People quietly leak money to forgotten or creeping subscriptions and have no single view of them. Tools that promise this often demand broad access or upload your inbox to their servers.
-
-## The solution
-- **Read-only** Google OAuth (`gmail.readonly`) — Draincheck can read, never modify or send.
-- Serverless functions search Gmail for receipts/renewals and run them through an extraction engine (90+ service dictionary + price/recurrence/card detection).
-- A dashboard groups results into **recurring subscriptions** vs. **one-time payments**, with category breakdown, sorting, and monthly totals.
-- **Nothing is stored** — auth tokens live in encrypted, expiring, HTTP-only cookies; email bodies are never persisted.
-
-## Verified features
-- **Subscription extraction engine** (`netlify/shared/extract.mjs`) — classifies emails (welcome/renewal/receipt/failed/cancellation), groups by service, detects price, frequency, card, charge history, and recurring-vs-one-time. ✅ real implementation (code-reviewed).
-- **Read-only OAuth + serverless API** (`netlify/functions/*`) — Google OAuth flow, Gmail search, encrypted cookie sessions. ✅ real implementation (code-reviewed; live Gmail flow requires your own Google credentials — not exercised in the portfolio pass).
-- **Dashboard** — stats row, category breakdown, category filter, sort, expandable subscription cards (status, card, charge history, "View in Gmail"), collapsible one-time payments. ✅ renders.
-- **Demo mode** (added in this pass) — `/?demo=1` or the "Explore the live demo" button loads fictional data so the whole dashboard is explorable with no account/backend. ✅ verified in the production build and serving.
-
-## My role
-Solo, self-directed project built with AI-assisted development (Codex). I designed the privacy model (read-only scope, no stored email, data in cookies), built the OAuth + serverless API, wrote the subscription-extraction engine, and built the React dashboard. **In this portfolio polish pass I added a full demo mode** (fictional dataset + `?demo=1` shareable link + login-screen entry + simulated scan + "Demo data" badge) so recruiters can experience the product without connecting a real inbox.
-
-## Technology stack
-- **Frontend:** React 18, Vite, Tailwind CSS, Framer Motion
-- **Backend:** Netlify Functions (serverless, Node 20), `googleapis` (Gmail API, read-only scope)
-- **Auth/session:** Google OAuth 2.0, encrypted HTTP-only cookies
-- **Hosting target:** Netlify (client + functions); the demo also runs as pure static
-
-## Architecture overview
-```
-client/ (React SPA)
-  └─ App → /auth/me → LoginScreen | Dashboard
-              Dashboard → /api/subscriptions, /api/scan
-              (demo mode bypasses the network and uses fictional data)
-netlify/functions/  auth-google · auth-callback · auth-me · auth-logout · scan · subscriptions
-netlify/shared/     gmail.mjs (search) · extract.mjs (engine) · crypto.mjs (cookie encryption)
-```
-- `netlify.toml` maps `/auth/*` and `/api/*` to functions and adds a SPA fallback.
-
-## Local setup
-**Prerequisites:** Node 18+. For the **real Gmail flow**, a Google Cloud OAuth client.
-
-```bash
-# Frontend only (demo works with no backend):
-cd client && npm install && npm run build && npm run preview
-# then open  http://localhost:4173/?demo=1
-
-# Full app (real Gmail) with Netlify Dev:
-npm install && cd client && npm install && cd ..
-cp .env.example .env   # fill in your Google credentials
-npx netlify-cli dev    # http://localhost:8888
+```sh
+npm ci
+npm ci --prefix client
+npm test
+npm run build
+npm start
 ```
 
-## Environment variables
-Only needed for the **real** Gmail flow (the demo needs none). Names only — never commit real values:
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-- `GOOGLE_REDIRECT_URI`
-- `SESSION_SECRET` (long random string)
-- `URL`
+Откройте [локальное демо](http://localhost:8899/?demo=1). Карточка Netflix должна показать два успешных платежа. В демо три письма, одно из которых дублирует чек. Spotify показывает сумму в EUR и дату из уведомления о продлении. У Notion дата следующего списания вычислена, у Figma и отменённой Disney+ прогноз скрыт. Кнопка **Rescan demo** заново обрабатывает синтетические письма. YouTube находится в разделе **One-Time Payments**.
 
-## Demo instructions
-1. Open the app.
-2. Click **"Explore the live demo"** (or go to `/?demo=1`).
-3. Explore: filter by category, sort, expand a card, click **"Scan Again"** (simulated), open **One-Time Payments**.
+## Подключение Gmail
 
-## Current status
-**Working v1, polished for portfolio.** Real OAuth + extraction engine implemented; **public demo mode added** so the product is explorable without an account. Client production build verified.
+1. Создайте проект в [Google Cloud Console](https://console.cloud.google.com/) и включите [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com).
+2. В **Google Auth Platform** заполните **Branding**, в **Audience** выберите **External** и оставьте приложение в **Testing**. В **Test users** добавьте Gmail-аккаунт, с которого будете входить. В **Data Access** добавьте scope `https://www.googleapis.com/auth/gmail.readonly`. [Настройки аудитории Google](https://support.google.com/cloud/answer/15549945)
+3. В **Clients** создайте OAuth-клиент типа **Web application**. В **Authorized redirect URIs** добавьте `http://localhost:8899/auth/google/callback` дословно. Если меняете порт, обновите адрес в Google Cloud и в `.env`. [Инструкция Gmail API](https://developers.google.com/workspace/gmail/api/auth/web-server)
+4. Скопируйте `.env.example` в `.env` и выполните `chmod 600 .env`. Впишите `GOOGLE_CLIENT_ID` и `GOOGLE_CLIENT_SECRET` в локальный `.env`. Этот файл исключён из Git. Вводите значения только в локальный файл.
+5. Перезапустите `npm start`, откройте [главную страницу](http://localhost:8899/) и нажмите **Connect Gmail**. Google может показать предупреждение для тестового приложения. После выдачи разрешения первая синхронизация стартует автоматически. **Sync Gmail** запускает её повторно.
 
-## Known limitations
-- The real Google sign-in shows an **"unverified app"** consent screen until the OAuth app is verified by Google (expected for a personal project).
-- Extraction is **heuristic** (dictionary + regex) — unusual receipt formats may be missed or mis-priced.
-- The live Gmail flow was **not exercised** in this portfolio pass (it needs your Google credentials); it's verified by code review.
+Для **External / Testing** Google выдаёт refresh token на **7 дней** для этого scope. После истечения срока подключите Gmail снова. Локальный перезапуск тоже требует повторного входа, поскольку завершает текущую сессию. [Срок действия OAuth-токенов](https://developers.google.com/identity/protocols/oauth2#expiration)
 
-## Security & privacy notes
-- **Read-only** Gmail scope (`gmail.readonly`) — enforced in `netlify/shared/gmail.mjs`.
-- Tokens stored in **encrypted, expiring HTTP-only cookies**; **no email bodies stored**.
-- No secrets in the repo — only `.env.example` (placeholder names). Real values go in Netlify env vars.
-- Demo data is **fictional**; the demo makes no network calls.
+## Поиск и прогноз
 
-## Planned improvements
-- A clearly-labeled "sample report" link from the marketing/login screen (done via demo mode).
-- Richer category analytics and trend-over-time.
-- Google app verification to remove the consent warning.
+- Gmail API ищет подходящие темы за последние 24 месяца. Приложение проходит все страницы по `nextPageToken`, убирает повторные ID и скачивает найденные письма небольшими пакетами. [Gmail messages.list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
+- Локальные правила извлекают сервис, сумму, валюту, дату списания, признаки периодичности и отмены. Если в чеке нет явной даты платежа, используется дата получения письма. Дубли объединяются по номеру чека или по сочетанию сервиса, валюты, даты и суммы, когда номера нет.
+- Приоритет у даты продления из актуального письма. Иначе приложение прибавляет распознанный цикл к последнему списанию и помечает дату как оценку. Поддерживаются неделя, месяц, квартал и год. Прошедшая предполагаемая дата помечается отдельно.
+- По умолчанию синхронизация выполняется при первом входе и по кнопке. Установите `SYNC_INTERVAL_MINUTES=60` для периодической синхронизации, пока запущен сервер и открыта сессия Gmail. Вкладку можно закрыть. Повторный запуск в той же сессии подключается к текущему сканированию. При ошибке сохраняется результат последней успешной синхронизации.
 
-## STAR summary
-- **Situation:** Forgotten subscriptions quietly drain money, and the tools that find them often want to upload your whole inbox.
-- **Task:** Build a tool that surfaces recurring charges from Gmail while touching as little data as possible.
-- **Action:** Chose Google's read-only scope on purpose, built the OAuth + serverless API and an extraction engine that classifies receipts and groups them by service, and kept tokens in encrypted, expiring cookies with no stored email. For the portfolio I added a full demo mode so anyone can explore the dashboard with fictional data and no login.
-- **Result & current outcome:** A working, privacy-first app with a real OAuth/Gmail pipeline and a public demo. The dashboard renders categorized monthly spend; the demo (fictional data) is verified in the production build. Real-Gmail use needs your own Google credentials.
+## Где находятся данные
 
-## License
-MIT
+Сервер слушает только `localhost`. В браузер передаётся идентификатор сессии в HttpOnly-cookie. Токены и итоговые строки находятся в памяти локального Node-процесса и удаляются при выходе, истечении сессии или остановке приложения. OAuth использует одноразовый `state` с привязкой к браузеру и PKCE S256. Код авторизации и токены не выводятся в логи.
+
+Исходный текст писем используется только во время разбора. Приложение не сохраняет письма и вложения, не выводит текст или тему письма в дашборд и не отправляет их LLM. Оно работает без банковских интеграций и подключается только к Gmail при синхронизации. Scope `gmail.readonly` даёт доступ на чтение всего ящика. Поисковый запрос ограничивает выборку приложения, а не само разрешение Google.
+
+## Ограничения
+
+Результат зависит от тем писем, структуры чека и эвристик. PDF и другие вложения не разбираются. Два плана одного сервиса в одной валюте могут объединиться. Если у разных платежей нет номера и совпадают сервис, дата, сумма и валюта, они могут считаться одним. Суммы в разных валютах показываются отдельно. Правка цены в карточке временная и сбрасывается при следующей успешной синхронизации. Google Workspace может ограничить доступ к Gmail API политикой организации.
+
+## Исходный проект и проверка
+
+База — [KellenP/draincheck](https://github.com/KellenP/draincheck/tree/48f3c1b82477d31547ab020b41195b2c77498580), React, Vite, Tailwind, Node.js и `googleapis`. Сохранены дашборд, справочник сервисов и маршруты. Локальный Node-сервер вызывает существующие обработчики напрямую, чтобы состояние OAuth и сессия жили в одном процессе. README исходника указывает MIT. Отдельного файла лицензии в истории клона нет, поле лицензии в GitHub пустое. В [Subflo](https://github.com/huzaifa525/subflo) почта подключается через IMAP с паролем приложения, а для разбора требуется LLM.
+
+[GitHub-форк](https://github.com/gusilda109/draincheck) содержит исходную ветку DrainCheck. Версия MVP в этом клоне. Поддерживаемый способ запуска — локальный. Тесты проверяют обработку чеков, валюты, дедупликацию, прогноз, пагинацию Gmail на заглушке и параметры OAuth. Для проверки реального согласия Google и чтения писем нужен собственный OAuth-клиент и тестовый Gmail-аккаунт.

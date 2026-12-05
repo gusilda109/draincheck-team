@@ -16,12 +16,14 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
   const color = getCategoryColor(subscription.category);
   const hasPrice = subscription.price != null;
   const gmailUrl = subscription.gmail_message_id
-    ? `https://mail.google.com/mail/u/0/#inbox/${subscription.gmail_message_id}`
+    ? `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(subscription.gmail_message_id)}`
     : null;
   const statusInfo = STATUS_LABELS[subscription.status] || STATUS_LABELS.active;
 
-  // Format frequency display
-  const freqLabel = subscription.frequency === 'Unknown' ? '' : ` / ${subscription.frequency === 'Monthly' ? 'month' : subscription.frequency === 'Yearly' ? 'year' : subscription.frequency === 'Weekly' ? 'week' : 'month'}`;
+  const period = { Weekly: 'week', Monthly: 'month', Quarterly: 'quarter', Yearly: 'year' }[subscription.frequency];
+  const forecast = subscription.renewal_date;
+  const isPast = forecast && forecast < new Date().toISOString().slice(0, 10);
+  const forecastLabel = isPast ? 'Past expected renewal' : subscription.renewal_is_estimate ? 'Estimated renewal' : 'Scheduled renewal';
 
   function handlePriceSave(e) {
     e.preventDefault();
@@ -36,9 +38,9 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
   const chargeLine = [];
   if (subscription.total_charges > 0) {
     chargeLine.push(`${subscription.total_charges} charge${subscription.total_charges !== 1 ? 's' : ''}`);
-    if (subscription.failed_charges > 0) chargeLine.push(`${subscription.failed_charges} failed`);
   }
-  const chargeStr = chargeLine.join(' (') + (subscription.failed_charges > 0 ? ')' : '');
+  if (subscription.failed_charges > 0) chargeLine.push(`${subscription.failed_charges} failed`);
+  const chargeStr = chargeLine.join(' · ');
 
   return (
     <motion.div
@@ -65,8 +67,8 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
             <span className="flex-shrink-0 px-2 py-0.5 rounded text-xs font-body font-medium" style={{ background: `${color}15`, color }}>
               {subscription.category}
             </span>
-            {subscription.status === 'cancelled' && (
-              <span className="flex-shrink-0 px-2 py-0.5 rounded text-xs font-body font-medium bg-red-500/10 text-red-400">Cancelled</span>
+            {subscription.status !== 'active' && (
+              <span className={`flex-shrink-0 px-2 py-0.5 rounded text-xs font-body font-medium ${statusInfo.color}`}>{statusInfo.label}</span>
             )}
           </div>
 
@@ -78,7 +80,7 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
               <span className="text-xs text-text-muted">Last: {formatDate(subscription.last_charge_date)}</span>
             )}
             {subscription.renewal_date && (
-              <span className="text-xs text-text-muted">Renews: {formatDate(subscription.renewal_date)}</span>
+              <span className="text-xs text-text-muted">{forecastLabel} · {formatDate(forecast)}</span>
             )}
           </div>
 
@@ -86,7 +88,7 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
           {(subscription.total_charges > 0 || subscription.total_spent > 0) && (
             <div className="mt-1 text-xs text-text-muted font-body">
               {chargeStr}
-              {subscription.total_spent > 0 && ` · ${formatCurrency(subscription.total_spent)} total`}
+              {subscription.total_spent > 0 && ` · ${formatCurrency(subscription.total_spent, subscription.currency)} total`}
               {subscription.first_charge_date && ` · Since ${formatDate(subscription.first_charge_date)}`}
             </div>
           )}
@@ -95,13 +97,26 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
         <div className="flex flex-col items-end gap-1 flex-shrink-0">
           {hasPrice ? (
             <div className="text-right">
-              <span className="font-mono text-lg font-bold text-text-primary">{formatCurrency(subscription.price)}</span>
-              {freqLabel && <span className="text-text-muted text-xs font-body">{freqLabel}</span>}
+              <span className="font-mono text-lg font-bold text-text-primary">{formatCurrency(subscription.price, subscription.currency)}</span>
+              {period && <span className="text-text-muted text-xs font-body"> / {period}</span>}
             </div>
           ) : (
             <span className="text-xs font-body text-text-muted italic">No price found</span>
           )}
-          <motion.span animate={{ rotate: expanded ? 180 : 0 }} transition={{ duration: 0.2 }} className="text-text-muted text-xs">▾</motion.span>
+          <motion.button
+            type="button"
+            aria-label={`Details for ${subscription.name}`}
+            aria-expanded={expanded}
+            onClick={event => {
+              event.stopPropagation();
+              setExpanded(!expanded);
+            }}
+            animate={{ rotate: expanded ? 180 : 0 }}
+            transition={{ duration: 0.2 }}
+            className="text-text-muted text-xs"
+          >
+            ▾
+          </motion.button>
         </div>
       </div>
 
@@ -125,26 +140,26 @@ export default function SubscriptionCard({ subscription, index, onUpdatePrice })
                 <span className="text-text-muted text-xs font-body w-20">Amount</span>
                 {editingPrice ? (
                   <form onSubmit={handlePriceSave} className="flex items-center gap-2">
-                    <span className="text-text-secondary text-sm">$</span>
+                    <span className="text-text-secondary text-sm">{subscription.currency}</span>
                     <input type="number" step="0.01" min="0" value={priceInput} onChange={(e) => setPriceInput(e.target.value)} placeholder="0.00" autoFocus className="w-24 bg-surface-overlay border border-surface-border rounded px-2 py-1 text-sm font-mono text-text-primary focus:outline-none focus:border-accent-coral" />
                     <button type="submit" className="px-2 py-1 bg-accent-coral text-white text-xs font-body font-semibold rounded">Save</button>
                     <button type="button" onClick={() => setEditingPrice(false)} className="text-text-muted text-xs">Cancel</button>
                   </form>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-mono text-text-primary">{hasPrice ? formatCurrency(subscription.price) : 'No price found'}</span>
-                    <button onClick={() => { setPriceInput(hasPrice ? subscription.price.toString() : ''); setEditingPrice(true); }} className="text-xs text-accent-coral hover:text-accent-coral/80">{hasPrice ? 'Edit' : 'Add price'}</button>
+                    <span className="text-sm font-mono text-text-primary">{hasPrice ? formatCurrency(subscription.price, subscription.currency) : 'No price found'}</span>
+                    {subscription.currency && <button onClick={() => { setPriceInput(hasPrice ? subscription.price.toString() : ''); setEditingPrice(true); }} className="text-xs text-accent-coral hover:text-accent-coral/80">{hasPrice ? 'Edit' : 'Add price'}</button>}
                   </div>
                 )}
               </div>
 
               {subscription.card_display && <Row label="Payment">{subscription.card_display}</Row>}
               {subscription.last_charge_date && <Row label="Last charged">{formatDate(subscription.last_charge_date)}</Row>}
-              {subscription.renewal_date && <Row label="Next renewal">{formatDate(subscription.renewal_date)}</Row>}
+              {subscription.renewal_date && <Row label="Renewal">{forecastLabel} · {formatDate(forecast)}</Row>}
               {subscription.total_charges > 0 && (
                 <Row label="Charges">
                   {subscription.total_charges} successful{subscription.failed_charges > 0 && <span className="text-amber-400">, {subscription.failed_charges} failed</span>}
-                  {subscription.total_spent > 0 && ` · ${formatCurrency(subscription.total_spent)} total`}
+                  {subscription.total_spent > 0 && ` · ${formatCurrency(subscription.total_spent, subscription.currency)} total`}
                 </Row>
               )}
               {subscription.first_charge_date && <Row label="Since">{formatDate(subscription.first_charge_date)}</Row>}

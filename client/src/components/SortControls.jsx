@@ -33,11 +33,12 @@ export default function SortDropdown({ options, sortKey, onSort }) {
 
 export function sortSubscriptions(subs, sortKey) {
   const sorted = [...subs];
+  const byCurrency = (a, b) => (a.currency ?? '~').localeCompare(b.currency ?? '~');
   switch (sortKey) {
     case 'price-desc':
-      return sorted.sort((a, b) => (b.price || 0) - (a.price || 0));
+      return sorted.sort((a, b) => byCurrency(a, b) || (b.price ?? -1) - (a.price ?? -1));
     case 'price-asc':
-      return sorted.sort((a, b) => (a.price || 0) - (b.price || 0));
+      return sorted.sort((a, b) => byCurrency(a, b) || (a.price ?? Infinity) - (b.price ?? Infinity));
     case 'last-charge-desc':
       return sorted.sort((a, b) => (b.last_charge_date || '').localeCompare(a.last_charge_date || ''));
     case 'last-charge-asc':
@@ -47,13 +48,13 @@ export function sortSubscriptions(subs, sortKey) {
     case 'renewal-desc':
       return sorted.sort((a, b) => (b.renewal_date || '').localeCompare(a.renewal_date || ''));
     case 'total-spent-desc':
-      return sorted.sort((a, b) => (b.total_spent || 0) - (a.total_spent || 0));
+      return sorted.sort((a, b) => byCurrency(a, b) || (b.total_spent || 0) - (a.total_spent || 0));
     case 'name-asc':
       return sorted.sort((a, b) => a.name.localeCompare(b.name));
     case 'date-desc':
-      return sorted.sort((a, b) => (b.email_date || '').localeCompare(a.email_date || ''));
+      return sorted.sort((a, b) => (b.last_charge_date || '').localeCompare(a.last_charge_date || ''));
     case 'date-asc':
-      return sorted.sort((a, b) => (a.email_date || '').localeCompare(b.email_date || ''));
+      return sorted.sort((a, b) => (a.last_charge_date || '').localeCompare(b.last_charge_date || ''));
     default:
       return sorted;
   }

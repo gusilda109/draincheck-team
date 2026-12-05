@@ -1,4 +1,4 @@
-// SubScan Extraction Engine v2 — Smart email classification with charge history
+// Receipt classification and subscription detection
 
 const KNOWN_SERVICES = {
   'netflix': { name: 'Netflix', category: 'Entertainment' },
@@ -91,416 +91,238 @@ const KNOWN_SERVICES = {
   'bitwarden': { name: 'Bitwarden', category: 'Productivity' },
 };
 
-// ─── Utility Extractors ────────────────────────────────────────
+const SERVICES = Object.entries(KNOWN_SERVICES).sort(([a], [b]) => b.length - a.length);
+const CURRENCIES = {
+  USD: 'USD', EUR: 'EUR', GBP: 'GBP', CAD: 'CAD', AUD: 'AUD', NZD: 'NZD',
+  CHF: 'CHF', JPY: 'JPY', INR: 'INR', RUB: 'RUB', PLN: 'PLN', SEK: 'SEK',
+  NOK: 'NOK', DKK: 'DKK', BRL: 'BRL', MXN: 'MXN', KRW: 'KRW',
+  '$': 'USD', 'US$': 'USD', 'CA$': 'CAD', 'C$': 'CAD', 'AU$': 'AUD',
+  'A$': 'AUD', 'NZ$': 'NZD', '€': 'EUR', '£': 'GBP', '₹': 'INR', '₽': 'RUB',
+};
+const AMOUNT = /(?<![\w.,])(?:(US\$|CA\$|C\$|AU\$|A\$|NZ\$|[$€£₹₽]|[A-Z]{3})\s*)?(\d+(?:(?:[.,'’]|[ \u00a0\u202f](?=\d{3}\b))\d+)*)(?:\s*([$€£₹₽]|[A-Z]{3}\b))?/g;
+const TOTAL_LABEL = /\b(?:amount (?:paid|charged|due)|total(?: (?:paid|charged|due))?|charged|price|paid)\b|(?:итого|оплачено|сумма|списано)/i;
 
-function extractAllPrices(text) {
-  const prices = [];
-  const pattern = /\$(\d{1,4}\.\d{2})\b/g;
-  let m;
-  while ((m = pattern.exec(text)) !== null) {
-    const val = parseFloat(m[1]);
-    if (val > 0 && val < 10000) prices.push(val);
+function parseMoney(text) {
+  function candidates(line) {
+    return [...line.matchAll(AMOUNT)].flatMap(([, prefix, amount, suffix]) => {
+      const currency = CURRENCIES[suffix] ?? CURRENCIES[prefix];
+      if (!currency) return [];
+      const decimal = /[.,](\d{1,2})$/.exec(amount);
+      const whole = (decimal ? amount.slice(0, decimal.index) : amount).replace(/\D/g, '');
+      const price = Number(decimal ? `${whole}.${decimal[1]}` : whole);
+      return Number.isFinite(price) && price <= 1e9 ? [{ price, currency }] : [];
+    });
   }
-  // Also try other patterns if none found
-  if (prices.length === 0) {
-    const fallbacks = [
-      /USD\s*(\d+(?:\.\d{2})?)/i,
-      /amount[:\s]*\$?(\d+(?:\.\d{2})?)/i,
-      /total[:\s]*\$?(\d+(?:\.\d{2})?)/i,
-      /charged?\s*\$?(\d+(?:\.\d{2})?)/i,
-      /payment\s*(?:of\s*)?\$?(\d+(?:\.\d{2})?)/i,
-      /price[:\s]*\$?(\d+(?:\.\d{2})?)/i,
-      /billed?\s*\$?(\d+(?:\.\d{2})?)/i,
-      /invoice\s*(?:total|amount)?[:\s]*\$?(\d+(?:\.\d{2})?)/i,
-      /you (?:paid|were charged)\s*\$?(\d+(?:\.\d{2})?)/i,
-    ];
-    for (const p of fallbacks) {
-      const fm = text.match(p);
-      if (fm) {
-        const val = parseFloat(fm[1]);
-        if (val > 0 && val < 10000) { prices.push(val); break; }
-      }
-    }
+  const lines = text.split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
+    const label = TOTAL_LABEL.exec(line);
+    if (!label || /subtotal|tax total|discount|refund/i.test(line.slice(0, label.index + label[0].length))) continue;
+    const value = candidates(line.slice(label.index + label[0].length))[0]
+      ?? (line.slice(label.index + label[0].length).trim().replace(/[:—-]/g, '') ? null : candidates(lines[index + 1] ?? '')[0]);
+    if (value) return value;
   }
-  return prices;
+  return candidates(text)[0] ?? null;
 }
 
-function extractPrice(text) {
-  const prices = extractAllPrices(text);
-  return prices.length > 0 ? prices[0] : null;
+function readDate(text) {
+  const match = /\b(\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{1,2}\.\d{1,2}\.\d{4})\b/i.exec(text);
+  if (!match) return null;
+  let input = match[1];
+  if (input.includes('.')) {
+    const [day, month, year] = input.split('.');
+    input = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  }
+  const parsed = new Date(/^\d{4}/.test(input) ? input : `${input} UTC`);
+  if (!Number.isFinite(+parsed)) return null;
+  const iso = parsed.toISOString().slice(0, 10);
+  if (/^\d{4}/.test(input) ? iso !== input : Number(iso.slice(-2)) !== Number(input.match(/\s(\d{1,2})\b/)[1])) return null;
+  return iso;
 }
 
-function extractCardInfo(text) {
-  let last4 = null;
-  let cardType = null;
-
-  // Match last 4 digits — many patterns
-  const last4Patterns = [
-    /(?:visa|mastercard|master\s*card|amex|american\s*express|discover)\s*(?:ending\s+(?:in|with)|[•·*x]{2,4}[\s-]*)\s*(\d{4})/i,
-    /(?:ending\s+(?:in|with)|ends?\s+(?:in|with))\s*(\d{4})/i,
-    /[•·]{2,4}\s*(\d{4})/,
-    /\*{2,4}\s*(\d{4})/,
-    /x{2,4}[\s-]*(\d{4})/i,
-    /\.{4}\s*(\d{4})/,
-    /card\s+(?:number\s+)?(?:ending\s+)?(?:in\s+)?(?:\S+\s+)?(\d{4})\b/i,
-    /last\s*(?:four|4)\s*(?:digits?)?\s*[:\s]*(\d{4})/i,
-  ];
-  for (const p of last4Patterns) {
-    const m = text.match(p);
-    if (m) { last4 = m[1]; break; }
-  }
-
-  // Detect card type — check more specifically
-  if (/\bvisa\b/i.test(text)) cardType = 'Visa';
-  else if (/\b(?:mastercard|master\s*card)\b/i.test(text)) cardType = 'Mastercard';
-  else if (/\b(?:amex|american\s*express)\b/i.test(text)) cardType = 'American Express';
-  else if (/\bdiscover\b/i.test(text)) cardType = 'Discover';
-  else if (/\b(?:maestro)\b/i.test(text)) cardType = 'Maestro';
-  else if (/\b(?:jcb)\b/i.test(text)) cardType = 'JCB';
-  else if (/\b(?:unionpay|union\s*pay)\b/i.test(text)) cardType = 'UnionPay';
-  else if (/\b(?:diners\s*club)\b/i.test(text)) cardType = 'Diners Club';
-  else if (/\b(?:apple\s*pay)\b/i.test(text)) cardType = 'Apple Pay';
-  else if (/\b(?:google\s*pay)\b/i.test(text)) cardType = 'Google Pay';
-  else if (/\bpaypal\b/i.test(text)) cardType = 'PayPal';
-  else if (/\b(?:debit\s*card)\b/i.test(text)) cardType = 'Debit Card';
-  // Only say "Credit Card" if we at least have last4
-  else if (last4 && /\b(?:credit\s*card)\b/i.test(text)) cardType = 'Credit Card';
-
-  if (!last4 && !cardType) return null;
-  return { last4, cardType };
+function identifyService(from, subject) {
+  const sender = from.match(/[\w.+-]+@([\w.-]+)/)?.[1]?.toLowerCase() ?? '';
+  const domainLabels = sender.split('.');
+  const senderService = SERVICES.find(([keyword]) =>
+    sender === keyword || sender.endsWith(`.${keyword}`) || domainLabels.includes(keyword));
+  const title = subject.toLowerCase();
+  const subjectService = SERVICES.find(([keyword]) => {
+    const index = title.indexOf(keyword);
+    return index >= 0 && !/[a-z\d]/.test(title[index - 1] ?? '')
+      && !/[a-z\d]/.test(title[index + keyword.length] ?? '');
+  });
+  const fromName = from.match(/^\s*"?([^<"@]+)"?\s*</)?.[1]?.trim();
+  return subjectService?.[1] ?? senderService?.[1] ?? (sender && {
+    name: fromName && !/^(?:billing|payments|support|no.?reply|receipts)$/i.test(fromName)
+      ? fromName.slice(0, 80) : sender,
+    category: 'Other',
+  });
 }
 
 function extractFrequency(text) {
-  const lower = text.toLowerCase();
-  if (/\b(annual|yearly|year|per year|\/yr|\/year)\b/.test(lower)) return 'Yearly';
-  if (/\b(monthly|month|per month|\/mo|\/month)\b/.test(lower)) return 'Monthly';
-  if (/\b(weekly|week|per week)\b/.test(lower)) return 'Weekly';
-  return 'Unknown';
-}
-
-function extractPlanName(text) {
-  const lower = text.toLowerCase();
-  const patterns = [
-    /\b(premium|pro|plus|basic|starter|standard|enterprise|business|family|individual|student|lite|free|unlimited)\s*(?:plan|tier|membership)?\b/i,
-    /plan[:\s]+"?([^"\n,]+)"?/i,
-    /(?:your|the)\s+(\w+\s*(?:plan|tier|membership))/i,
-  ];
-  for (const p of patterns) {
-    const m = text.match(p);
-    if (m) {
-      const name = m[1].trim();
-      if (name.length > 1 && name.length < 40) return name.charAt(0).toUpperCase() + name.slice(1);
-    }
-  }
+  if (/\b(?:annual(?:ly)?|yearly|(?:every|per) year)\b|\/yr\b|ежегод|годов|раз в год/i.test(text)) return 'Yearly';
+  if (/\b(?:quarterly|every (?:3|three) months)\b|ежеквартал/i.test(text)) return 'Quarterly';
+  if (/\b(?:monthly|(?:every|per) month)\b|\/mo\b|ежемесяч|раз в месяц/i.test(text)) return 'Monthly';
+  if (/\b(?:weekly|(?:every|per) week)\b|\/wk\b|еженедел/i.test(text)) return 'Weekly';
   return null;
 }
 
-function parseEmailDate(dateStr) {
-  if (!dateStr) return null;
-  const d = new Date(dateStr);
-  return isNaN(d.getTime()) ? null : d;
-}
+const RECURRING = /\b(?:subscription|membership|recurring|auto[- ]?renew|billing cycle|renewal|renews|monthly plan|annual plan)\b|подписк|автопродлен/i;
+const ONE_TIME = /\b(?:one[- ]time|rental|your order|gift card|day pass)\b|разовая/i;
+const FAILED = /\b(?:payment failed|payment declined|charge declined|unable to charge|could not process|past due)\b|плат[её]ж отклон|не удалось списать/i;
+const CANCELLED = /\b(?:(?:subscription|membership|plan) (?:was |has been |is )?cancell?ed|cancell?ed your (?:subscription|membership)|cancellation confirmation|subscription ended)\b|подписка отменена/i;
+const UPCOMING = /\b(?:upcoming (?:renewal|charge|payment|invoice)|will (?:renew|be charged)|scheduled payment|renewal reminder|payment due)\b|будет списан|предстоящее списание/i;
+const PAID = /\b(?:amount paid|payment (?:received|successful|confirmed)|(?:was|were) charged|paid on|paid invoice|your receipt|payment receipt|renewed successfully)\b|оплачено|кассовый чек|оплата прошла/i;
+const BILLING = /\b(?:receipt|invoice|payment|charged|billing|renewal|subscription|membership)\b|чек|сч[её]т|оплат|подписк/i;
+const REFUND = /\b(?:refund (?:issued|processed|confirmation)|refunded|credit note)\b|возврат средств/i;
 
-function extractDate(text) {
-  const iso = text.match(/(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-  const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
-  const dateMatch = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+(\d{1,2}),?\s*(\d{4})\b/i);
-  if (dateMatch) {
-    const mon = months[dateMatch[1].toLowerCase().slice(0, 3)];
-    const day = dateMatch[2].padStart(2, '0');
-    return `${dateMatch[3]}-${mon}-${day}`;
-  }
-  return null;
-}
+export function parseReceipt(email) {
+  const { from = '', subject = '', body = '', snippet = '', messageId } = email;
+  const text = `${subject}\n${body || snippet}`;
+  if (!BILLING.test(text) || REFUND.test(subject) || !BILLING.test(subject) && !PAID.test(text)) return null;
+  const service = identifyService(from, subject);
+  if (!service) return null;
+  const money = parseMoney(text);
+  const frequency = extractFrequency(text);
+  const cancelled = CANCELLED.test(text);
+  const failed = FAILED.test(text);
+  const upcoming = UPCOMING.test(subject) || UPCOMING.test(text) && !PAID.test(text);
+  const recurring = Boolean(frequency) || RECURRING.test(text) || cancelled;
+  const oneTime = ONE_TIME.test(subject) || ONE_TIME.test(text) && !recurring;
+  const kind = cancelled ? 'cancelled' : failed ? 'failed' : upcoming ? 'upcoming'
+    : money?.price > 0 && (PAID.test(text) || /\breceipt\b|чек/i.test(subject)) ? 'paid' : 'notice';
+  if (kind === 'notice' && !money && !frequency) return null;
 
-function extractSenderEmail(from) {
-  const emailMatch = from.match(/<([^>]+)>/);
-  if (emailMatch) return emailMatch[1].toLowerCase();
-  const atMatch = from.match(/[\w.+-]+@[\w.-]+/);
-  if (atMatch) return atMatch[0].toLowerCase();
-  return from;
-}
-
-function extractDomain(from) {
-  const email = extractSenderEmail(from);
-  const parts = email.split('@');
-  return parts.length > 1 ? parts[1] : email;
-}
-
-function identifyService(email) {
-  const fromDomain = extractDomain(email.from);
-  const fromAndSubject = `${email.from} ${email.subject}`.toLowerCase();
-
-  for (const [keyword, service] of Object.entries(KNOWN_SERVICES)) {
-    const clean = keyword.replace(/[^a-z0-9]/g, '');
-    if (fromDomain.includes(clean)) return service;
-  }
-  for (const [keyword, service] of Object.entries(KNOWN_SERVICES)) {
-    if (fromAndSubject.includes(keyword)) return service;
-  }
-
-  const fromName = email.from.replace(/<[^>]+>/, '').replace(/"/g, '').trim();
-  if (fromName && fromName !== extractSenderEmail(email.from)) {
-    return { name: fromName, category: 'Other' };
-  }
-  return null;
-}
-
-// ─── Email Classification ──────────────────────────────────────
-
-const RECURRING_SIGNALS = /\b(subscription|membership|your plan|your membership|recurring|auto[- ]?renew|billing cycle|next billing|renewal date|renews on|renews? (?:on|at)|cancel anytime|cancel your|plan renewal|monthly plan|yearly plan|annual plan|signed up|welcome to your|new member|member since|billing period)\b/i;
-
-const ONETIME_SIGNALS = /\b(rental|rented|one[- ]?time|single purchase|order confirmed|order receipt|your order|purchase confirmation|thank you for your purchase|movie rental|game purchase|day pass|guest pass|gift card|e-?gift|one[- ]?time purchase|pay as you go)\b/i;
-
-const FAILED_SIGNALS = /\b(payment failed|charge declined|billing issue|update your payment|unsuccessful payment|could not process|payment retry|unable to charge|action required.*payment|payment method.*expired|card.*declined|failed to process|past due)\b/i;
-
-const CANCELLATION_SIGNALS = /\b(cancel(?:led|lation)|unsubscribed|subscription ended|membership ended|account closed|service discontinued|no longer active|goodbye|we.?re sorry to see you go|you.?ve cancelled)\b/i;
-
-const WELCOME_SIGNALS = /\b(welcome to|thanks for signing up|thanks for joining|thank you for signing up|you.?re all set|account created|getting started|new member|membership activated|subscription activated|your new plan)\b/i;
-
-const RENEWAL_SIGNALS = /\b(renewal|renewed|has been renewed|auto[- ]?renewed|next billing date|upcoming charge|will be charged|scheduled payment|next payment)\b/i;
-
-function classifyEmail(email) {
-  const text = `${email.subject} ${email.snippet} ${email.body}`.toLowerCase();
-
-  const isFailed = FAILED_SIGNALS.test(text);
-  const isCancellation = CANCELLATION_SIGNALS.test(text);
-  const isWelcome = WELCOME_SIGNALS.test(text);
-  const isRenewal = RENEWAL_SIGNALS.test(text);
-  const hasRecurring = RECURRING_SIGNALS.test(text);
-  const hasOneTime = ONETIME_SIGNALS.test(text);
-
-  if (isFailed) return 'failed';
-  if (isCancellation) return 'cancellation';
-  if (isWelcome) return 'welcome';
-  if (isRenewal) return 'renewal';
-  if (hasRecurring && !hasOneTime) return 'subscription_receipt';
-  if (hasOneTime && !hasRecurring) return 'onetime_receipt';
-  // Generic receipt
-  return 'receipt';
-}
-
-// ─── Priority: subscription emails > one-time receipts ─────────
-
-function emailPriority(classification) {
-  const order = {
-    welcome: 6,
-    renewal: 5,
-    subscription_receipt: 4,
-    receipt: 2,
-    onetime_receipt: 1,
-    failed: 0,
-    cancellation: 0,
+  const received = new Date(email.date || NaN);
+  const receivedAt = Number.isFinite(+received) ? received.toISOString() : '';
+  const paymentDate = /(?:paid on|(?:charge|payment|transaction|receipt) date|дата (?:платежа|оплаты))\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
+  const nextDate = /(?:next (?:billing|payment|charge|renewal)(?: date)?|renewal date|renews? on|will be charged on|следующее списание|дата продления)\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
+  const transaction = /(?:\b(?:receipt|order|invoice|transaction|payment)\s*(?:id|no\.|number|#)|(?:чек|заказ)\s*№)\s*[:#]?\s*([\w-]{3,48})/i.exec(text)?.[1]?.toLowerCase();
+  return {
+    service, messageId, kind, recurring: recurring && !oneTime, oneTime, frequency,
+    money, transaction: transaction ?? null, receivedAt,
+    date: paymentDate && readDate(paymentDate[1]) || receivedAt.slice(0, 10) || null,
+    nextDate: nextDate && readDate(nextDate[1]),
   };
-  return order[classification] ?? 1;
 }
 
-// ─── Determine recurring vs one-time for a group of emails ─────
+const DAY = 86_400_000;
+const CADENCES = {
+  Weekly: [6, 8], Monthly: [27, 33], Quarterly: [87, 94], Yearly: [360, 370],
+};
 
-function determineRecurring(emailGroup) {
-  let hasRecurringEvidence = false;
-  let hasOneTimeEvidence = false;
-  let uniqueChargeDates = new Set();
+function inferFrequency(charges, minimum) {
+  const latest = charges.at(-1);
+  const dates = [...new Set(charges.filter(charge => charge.money.price === latest.money.price).map(charge => charge.date).filter(Boolean))].reverse();
+  if (dates.length < minimum) return null;
+  const gaps = dates.slice(1, minimum).map((date, index) => (Date.parse(dates[index]) - Date.parse(date)) / DAY);
+  return Object.entries(CADENCES).find(([, [min, max]]) => gaps.every(gap => gap >= min && gap <= max))?.[0] ?? null;
+}
 
-  for (const { email, classification, fullText } of emailGroup) {
-    if (['welcome', 'renewal', 'subscription_receipt'].includes(classification)) {
-      hasRecurringEvidence = true;
-    }
-    if (classification === 'onetime_receipt') {
-      hasOneTimeEvidence = true;
-    }
-    // Count unique charge dates (receipts on different dates = likely recurring)
-    if (['receipt', 'subscription_receipt', 'onetime_receipt'].includes(classification)) {
-      const d = parseEmailDate(email.date);
-      if (d) uniqueChargeDates.add(d.toISOString().slice(0, 10));
-    }
+export function addCycle(date, frequency, anchor = date) {
+  if (!date) return null;
+  const next = new Date(date);
+  if (frequency === 'Weekly') next.setUTCDate(next.getUTCDate() + 7);
+  else {
+    const months = { Monthly: 1, Quarterly: 3, Yearly: 12 }[frequency];
+    if (!months) return null;
+    const day = new Date(anchor).getUTCDate();
+    next.setUTCDate(1);
+    next.setUTCMonth(next.getUTCMonth() + months);
+    const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+    next.setUTCDate(Math.min(day, lastDay));
   }
-
-  // Multiple charges on different dates → likely subscription
-  if (uniqueChargeDates.size >= 2) hasRecurringEvidence = true;
-
-  // If BOTH signals, recurring evidence wins (business has both sub and one-time)
-  if (hasRecurringEvidence) return true;
-  // Default: one-time (err on side of caution)
-  return false;
+  return next.toISOString().slice(0, 10);
 }
 
-// ─── Status Detection ──────────────────────────────────────────
-
-function determineStatus(emailGroup) {
-  const classifications = emailGroup.map(e => e.classification);
-  if (classifications.includes('cancellation')) return 'cancelled';
-  // If most recent email is a failed payment, mark as payment_issue
-  const sorted = [...emailGroup].sort((a, b) => {
-    const da = parseEmailDate(a.email.date);
-    const db = parseEmailDate(b.email.date);
-    return (db?.getTime() || 0) - (da?.getTime() || 0);
+function deduplicate(items) {
+  const transactions = new Set();
+  const payments = new Set();
+  const paymentKey = item => item.date && `${item.date}|${item.money.price}|${item.money.currency}`;
+  const withReferences = new Set(items.filter(item => item.kind === 'paid' && item.transaction).map(paymentKey));
+  return items.filter(item => {
+    if (item.kind !== 'paid') return true;
+    if (item.transaction) {
+      if (transactions.has(item.transaction)) return false;
+      transactions.add(item.transaction);
+      return true;
+    }
+    const key = paymentKey(item);
+    if (!key) return true;
+    if (withReferences.has(key) || payments.has(key)) return false;
+    payments.add(key);
+    return true;
   });
-  if (sorted.length > 0 && sorted[0].classification === 'failed') return 'payment_issue';
-  return 'active';
 }
 
-// ─── Description extractor for one-time payments ───────────────
-
-function extractDescription(email) {
-  const subject = (email.subject || '').trim();
-  // Clean up common prefixes
-  let desc = subject
-    .replace(/^(re:|fwd?:|fw:)\s*/i, '')
-    .replace(/^your\s+(receipt|order|purchase|payment|booking|confirmation)\s*(for|from|:|-|–)?\s*/i, '')
-    .trim();
-  // If subject is too generic or empty, try snippet
-  if (!desc || desc.length < 3) {
-    desc = (email.snippet || '').substring(0, 80).trim();
-  }
-  return desc.length > 80 ? desc.substring(0, 77) + '...' : desc;
-}
-
-// ─── Main Extraction ───────────────────────────────────────────
-
-export async function extractSubscriptions(emails) {
-  // Step 1: Identify service for each email and group by service
-  const groups = new Map(); // serviceName → [{ email, service, classification, fullText }]
-
-  for (const email of emails) {
-    const service = identifyService(email);
-    if (!service) continue;
-
-    const key = service.name.toLowerCase();
-    const fullText = `${email.subject} ${email.snippet} ${email.body}`;
-    const classification = classifyEmail(email);
-
-    if (!groups.has(key)) groups.set(key, { service, emails: [] });
-    groups.get(key).emails.push({ email, classification, fullText });
+export function summarizeReceipts(receipts) {
+  const groups = new Map();
+  const seen = new Set();
+  for (const item of receipts) {
+    if (item.messageId && seen.has(item.messageId)) continue;
+    if (item.messageId) seen.add(item.messageId);
+    const key = item.service.name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
   }
 
-  // Step 2: Analyze each group
   const results = [];
+  for (const [key, items] of groups) {
+    const currencies = new Set(items.flatMap(item => item.money ? [item.money.currency] : []));
+    if (!currencies.size) currencies.add(null);
+    for (const currency of currencies) {
+      for (const oneTime of [false, true]) {
+        const sorted = items.filter(item =>
+          item.oneTime === oneTime && (item.money ? item.money.currency === currency : currencies.size === 1))
+          .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || (a.messageId ?? '').localeCompare(b.messageId ?? ''));
+        const records = deduplicate(sorted);
+        if (!records.length) continue;
+        const charges = records.filter(record => record.kind === 'paid');
+        const byDate = [...charges].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+        const first = byDate[0];
+        const last = byDate.at(-1);
+        const explicit = records.some(record => record.recurring);
+        const inferred = !oneTime && charges.length >= (explicit ? 2 : 3)
+          ? inferFrequency(byDate, explicit ? 2 : 3) : null;
+        const recurring = !oneTime && Boolean(explicit || inferred);
 
-  for (const [key, group] of groups) {
-    const { service, emails: emailGroup } = group;
-    const isRecurring = determineRecurring(emailGroup);
-    const status = determineStatus(emailGroup);
-
-    // Sort emails by priority (subscription/welcome emails first)
-    const sorted = [...emailGroup].sort((a, b) => emailPriority(b.classification) - emailPriority(a.classification));
-
-    // Best email = highest priority (subscription emails over one-time receipts)
-    const bestEmail = sorted[0];
-
-    // Collect all charge data
-    let bestPrice = null;
-    let bestFrequency = 'Unknown';
-    let bestCardInfo = null;
-    let bestPlanName = null;
-    let bestRenewalDate = null;
-    let totalSpent = 0;
-    let chargeCount = 0;
-    let failedCount = 0;
-    let firstChargeDate = null;
-    let lastChargeDate = null;
-    const allMessageIds = [];
-
-    for (const { email, classification, fullText } of emailGroup) {
-      const price = extractPrice(fullText);
-      const freq = extractFrequency(fullText);
-      const card = extractCardInfo(fullText);
-      const plan = extractPlanName(fullText);
-      const renewal = extractDate(fullText);
-      const emailDate = parseEmailDate(email.date);
-
-      // Track message IDs
-      if (email.messageId) allMessageIds.push(email.messageId);
-
-      // Count charges and failed payments
-      if (classification === 'failed') {
-        failedCount++;
-      } else if (['receipt', 'subscription_receipt', 'onetime_receipt', 'renewal'].includes(classification)) {
-        if (price != null) {
-          chargeCount++;
-          totalSpent += price;
-        }
-        // Track date range
-        if (emailDate) {
-          if (!firstChargeDate || emailDate < firstChargeDate) firstChargeDate = emailDate;
-          if (!lastChargeDate || emailDate > lastChargeDate) lastChargeDate = emailDate;
-        }
-      }
-
-      // Use best available data (prefer subscription/welcome email data)
-      if (!bestPrice && price != null) bestPrice = price;
-      if (bestFrequency === 'Unknown' && freq !== 'Unknown') bestFrequency = freq;
-      if (!bestRenewalDate && renewal) bestRenewalDate = renewal;
-      if (!bestPlanName && plan) bestPlanName = plan;
-
-      // Card info: prefer most specific (type + last4 over just type)
-      if (card) {
-        if (!bestCardInfo) {
-          bestCardInfo = card;
-        } else {
-          if (!bestCardInfo.last4 && card.last4) bestCardInfo.last4 = card.last4;
-          if ((!bestCardInfo.cardType || bestCardInfo.cardType === 'Credit Card') && card.cardType && card.cardType !== 'Credit Card') {
-            bestCardInfo.cardType = card.cardType;
+        if (!recurring) {
+          for (const charge of charges) {
+            results.push({
+              id: `${key}|${currency}|${charge.messageId ?? results.length}`,
+              ...charge.service, ...charge.money, is_recurring: false, status: 'active',
+              gmail_message_id: charge.messageId, last_charge_date: charge.date,
+            });
           }
+          continue;
         }
+
+        const latest = records.at(-1);
+        const latestSignal = records.findLast(item => ['cancelled', 'failed', 'paid'].includes(item.kind));
+        const status = latestSignal?.kind === 'cancelled' ? 'cancelled' : latestSignal?.kind === 'failed' ? 'payment_issue' : 'active';
+        const billable = records.filter(item => item.kind !== 'cancelled');
+        const frequency = billable.findLast(item => item.frequency)?.frequency ?? inferred;
+        const explicitNext = billable.findLast(item => item.nextDate && item.nextDate > (last?.date ?? '')
+          && item.receivedAt >= (last?.receivedAt ?? ''))?.nextDate;
+        const previousDate = byDate.findLast(charge => charge.date && charge.date < last?.date)?.date;
+        const anchor = previousDate && addCycle(previousDate, frequency) === last?.date ? previousDate : last?.date;
+        const forecast = status === 'active' ? explicitNext ?? addCycle(last?.date, frequency, anchor) : null;
+
+        results.push({
+          id: `${key}|${currency ?? 'unknown'}`, ...latest.service, is_recurring: true, status,
+          price: (last?.money ?? billable.findLast(item => item.money)?.money)?.price ?? null,
+          currency, frequency: frequency ?? 'Unknown', renewal_date: forecast,
+          renewal_is_estimate: Boolean(forecast && !explicitNext),
+          gmail_message_id: latest.messageId ?? null,
+          first_charge_date: first?.date ?? null, last_charge_date: last?.date ?? null,
+          total_charges: charges.length, failed_charges: records.filter(item => item.kind === 'failed').length,
+          total_spent: Math.round(charges.reduce((sum, item) => sum + item.money.price, 0) * 100) / 100,
+        });
       }
     }
-
-    // Override price from best (subscription) email if it has one
-    const bestEmailPrice = extractPrice(bestEmail.fullText);
-    if (bestEmailPrice != null) bestPrice = bestEmailPrice;
-
-    // If no charges counted but we have a price, count at least 1
-    if (chargeCount === 0 && bestPrice != null) chargeCount = 1;
-    if (totalSpent === 0 && bestPrice != null) totalSpent = bestPrice;
-
-    // Card display string — never just "Credit Card"
-    let cardDisplay = null;
-    if (bestCardInfo) {
-      if (bestCardInfo.cardType && bestCardInfo.last4 && bestCardInfo.cardType !== 'Credit Card') {
-        cardDisplay = `${bestCardInfo.cardType} ···· ${bestCardInfo.last4}`;
-      } else if (bestCardInfo.last4) {
-        cardDisplay = `Card ···· ${bestCardInfo.last4}`;
-      } else if (bestCardInfo.cardType && bestCardInfo.cardType !== 'Credit Card' && bestCardInfo.cardType !== 'Debit Card') {
-        cardDisplay = bestCardInfo.cardType;
-      } else {
-        cardDisplay = 'Card details not found';
-      }
-    }
-
-    // One-time description from the best email
-    const description = !isRecurring ? extractDescription(bestEmail.email) : null;
-
-    results.push({
-      name: service.name,
-      category: service.category,
-      plan_name: bestPlanName,
-      price: bestPrice,
-      frequency: isRecurring ? bestFrequency : 'One-time',
-      type: isRecurring ? 'subscription' : 'one-time',
-      is_recurring: isRecurring,
-      status,
-      description,
-      renewal_date: isRecurring ? bestRenewalDate : null,
-      source_email: extractSenderEmail(bestEmail.email.from),
-      subject: bestEmail.email.subject || '',
-      email_date: bestEmail.email.date || '',
-      gmail_message_id: bestEmail.email.messageId || null,
-      source_email_ids: allMessageIds,
-      card_last4: bestCardInfo?.last4 || null,
-      card_type: bestCardInfo?.cardType || null,
-      card_display: cardDisplay,
-      total_charges: chargeCount,
-      failed_charges: failedCount,
-      total_spent: Math.round(totalSpent * 100) / 100,
-      first_charge_date: firstChargeDate?.toISOString()?.slice(0, 10) || null,
-      last_charge_date: lastChargeDate?.toISOString()?.slice(0, 10) || null,
-    });
   }
-
-  // Sort by price descending (highest cost first) as default
-  results.sort((a, b) => (b.price || 0) - (a.price || 0));
-
   return results;
+}
+
+export function extractSubscriptions(emails) {
+  return summarizeReceipts(emails.map(parseReceipt).filter(Boolean));
 }

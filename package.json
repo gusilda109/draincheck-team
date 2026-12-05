@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "googleapis": "^140.0.0"
+    "googleapis": "^191.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --prefix client",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test"
   }
 }

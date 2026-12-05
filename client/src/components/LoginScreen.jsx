@@ -32,7 +32,7 @@ export default function LoginScreen({ onDemo }) {
               </h1>
             </div>
             <p className="text-text-secondary text-base font-body leading-relaxed">
-              See what's draining your wallet
+              Find recurring charges in your Gmail receipts.
             </p>
           </div>
 
@@ -47,7 +47,7 @@ export default function LoginScreen({ onDemo }) {
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
             </svg>
-            Sign in with Google
+            Connect Gmail
           </a>
 
           {/* Explore with fictional sample data — no login, no backend required */}
@@ -55,14 +55,14 @@ export default function LoginScreen({ onDemo }) {
             onClick={onDemo}
             className="mt-3 inline-flex items-center justify-center gap-2 w-full py-3 px-6 bg-transparent border border-surface-border text-text-secondary font-body font-medium text-sm rounded-xl transition-all duration-200 hover:border-accent-coral/40 hover:text-text-primary active:scale-[0.99]"
           >
-            Explore the live demo <span className="text-accent-coral">&rarr;</span>
+            Try the demo <span className="text-accent-coral">&rarr;</span>
           </button>
 
           <p className="mt-6 text-text-muted text-xs font-body">
-            Sign-in requests <span className="text-text-secondary">read-only</span> Gmail access. Email contents are never stored or shared.
+            Sign-in requests <span className="text-text-secondary">read-only</span> Gmail access. Email contents are processed locally in memory.
           </p>
           <p className="mt-2 text-text-muted text-xs font-body">
-            Just looking? The demo runs on fictional sample data.
+            The demo uses synthetic receipts.
           </p>
         </div>
 

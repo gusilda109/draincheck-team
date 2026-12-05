@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import StatsRow from './StatsRow';
 import CategoryBreakdown from './CategoryBreakdown';
@@ -9,63 +9,89 @@ import OneTimeCard from './OneTimeCard';
 import ScanProgress from './ScanProgress';
 import EmptyState from './EmptyState';
 import { timeAgo } from '../utils/formatters';
-import { DEMO_SUBSCRIPTIONS, DEMO_LAST_SCANNED } from '../data/demoSubscriptions';
+import { demoScan } from '../data/demoSubscriptions';
 
 export default function Dashboard({ user, demo = false, onLogout }) {
   const [subscriptions, setSubscriptions] = useState([]);
   const [lastScanned, setLastScanned] = useState(null);
+  const [emailsScanned, setEmailsScanned] = useState(null);
+  const [expired, setExpired] = useState(false);
+  const [demoRescanned, setDemoRescanned] = useState(false);
+  const scanInProgress = useRef(false);
+  const lastResult = useRef(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState(null);
   const [activeCategory, setActiveCategory] = useState(null);
-  const [subSort, setSubSort] = useState('price-desc');
+  const [subSort, setSubSort] = useState('renewal-asc');
   const [onetimeSort, setOnetimeSort] = useState('price-desc');
   const [onetimeExpanded, setOnetimeExpanded] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
+  const applyResults = useCallback(data => {
+    if (!data.lastScanned || lastResult.current >= data.lastScanned) return;
+    lastResult.current = data.lastScanned;
+    setSubscriptions(data.subscriptions);
+    setLastScanned(data.lastScanned);
+    setEmailsScanned(data.emailsScanned ?? null);
+  }, []);
+
+  const handleScan = useCallback(async () => {
+    if (scanInProgress.current) return;
+    scanInProgress.current = true;
+    setScanning(true);
+    setError(null);
+    try {
+      if (demo) {
+        applyResults(demoScan());
+        setDemoRescanned(true);
+        return;
+      }
+      const res = await fetch('/api/scan', { method: 'POST' });
+      const data = await res.json();
+      if (res.status === 401) setExpired(true);
+      if (!res.ok) throw new Error(data.error || 'Scan failed');
+      applyResults(data);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setLoaded(true);
+      setScanning(false);
+      scanInProgress.current = false;
+    }
+  }, [demo, applyResults]);
+
   useEffect(() => {
     if (demo) {
-      // Demo mode: render fictional sample data, no network calls.
-      setSubscriptions(DEMO_SUBSCRIPTIONS);
-      setLastScanned(DEMO_LAST_SCANNED);
+      applyResults(demoScan());
       setLoaded(true);
       return;
     }
-    fetch('/api/subscriptions', { credentials: 'include' })
-      .then(r => r.json())
-      .then(data => {
-        setSubscriptions(data.subscriptions || []);
-        setLastScanned(data.lastScanned);
-        setLoaded(true);
-      })
-      .catch(() => setLoaded(true));
-  }, [demo]);
-
-  async function handleScan() {
-    setScanning(true);
-    setError(null);
-    if (demo) {
-      // Simulate a scan so recruiters see the progress animation + result.
-      await new Promise(r => setTimeout(r, 1600));
-      setSubscriptions(DEMO_SUBSCRIPTIONS);
-      setLastScanned(new Date().toISOString());
-      setScanning(false);
-      return;
-    }
-    try {
-      const res = await fetch('/api/scan', { method: 'POST', credentials: 'include' });
-      if (!res.ok) {
+    const controller = new AbortController();
+    async function loadResults(initial = false) {
+      try {
+        const res = await fetch('/api/subscriptions', { signal: controller.signal });
+        if (res.status === 401) {
+          setExpired(true);
+          setError('Reconnect Gmail to sync.');
+          return;
+        }
+        if (!res.ok) throw new Error('Could not load subscription results.');
         const data = await res.json();
-        throw new Error(data.error || 'Scan failed');
+        if (initial && !data.lastScanned) await handleScan();
+        else applyResults(data);
+      } catch {
+        if (initial && !controller.signal.aborted) setError('Could not load subscription results.');
+      } finally {
+        if (!controller.signal.aborted) setLoaded(true);
       }
-      const data = await res.json();
-      setSubscriptions(data.subscriptions || []);
-      setLastScanned(new Date().toISOString());
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setScanning(false);
     }
-  }
+    void loadResults(true);
+    const interval = setInterval(loadResults, 30_000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [demo, applyResults, handleScan]);
 
   async function handleLogout() {
     if (!demo) {
@@ -115,11 +141,11 @@ export default function Dashboard({ user, demo = false, onLogout }) {
           </div>
           <div className="flex items-center gap-4">
             {lastScanned && (
-              <span className="text-text-muted text-xs font-body hidden sm:block">Last scan: {timeAgo(lastScanned)}</span>
+              <span className="text-text-muted text-xs font-body hidden sm:block">Last scan {timeAgo(lastScanned)}{emailsScanned != null && ` · ${emailsScanned} emails`}</span>
             )}
             <span className="text-text-secondary text-sm font-body hidden sm:block">{user.email}</span>
-            <button onClick={handleScan} disabled={scanning} className="px-5 py-2 bg-accent-coral text-white font-body font-semibold text-sm rounded-lg transition-all duration-200 hover:bg-accent-coral/90 hover:shadow-lg hover:shadow-accent-coral/20 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]">
-              {scanning ? 'Scanning...' : hasResults ? 'Scan Again' : 'Scan My Gmail'}
+            <button onClick={handleScan} disabled={scanning || expired} className="px-5 py-2 bg-accent-coral text-white font-body font-semibold text-sm rounded-lg transition-all duration-200 hover:bg-accent-coral/90 hover:shadow-lg hover:shadow-accent-coral/20 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]">
+              {scanning ? 'Scanning…' : demo ? 'Rescan demo' : 'Sync Gmail'}
             </button>
             <button onClick={handleLogout} className="text-text-muted text-sm font-body hover:text-text-secondary transition-colors">Sign out</button>
           </div>
@@ -127,12 +153,21 @@ export default function Dashboard({ user, demo = false, onLogout }) {
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-8">
+        {demo && (
+          <div aria-live="polite">
+            {demoRescanned && <p className="mb-4 text-sm text-text-secondary">Demo rescanned · {emailsScanned} sample emails</p>}
+          </div>
+        )}
         {/* Error */}
         <AnimatePresence>
           {error && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="bg-accent-coral/10 border border-accent-coral/20 rounded-xl p-4 mb-6 flex items-center justify-between">
               <p className="text-accent-coral text-sm font-body">{error}</p>
-              <button onClick={handleScan} className="text-accent-coral text-sm font-body font-semibold hover:underline ml-4">Retry</button>
+              {expired ? (
+                <a href="/auth/google" className="text-accent-coral text-sm font-semibold ml-4">Reconnect Gmail</a>
+              ) : (
+                <button onClick={handleScan} className="text-accent-coral text-sm font-semibold ml-4">Retry</button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -223,7 +258,7 @@ export default function Dashboard({ user, demo = false, onLogout }) {
 
         {/* Empty / Initial states */}
         {!scanning && loaded && !hasResults && lastScanned && <EmptyState onScan={handleScan} />}
-        {!scanning && loaded && !hasResults && !lastScanned && (
+        {!scanning && loaded && !hasResults && !lastScanned && !expired && (
           <div className="text-center py-24">
             <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
               <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-surface-raised border border-surface-border mb-6">
@@ -237,10 +272,10 @@ export default function Dashboard({ user, demo = false, onLogout }) {
               </div>
               <h2 className="font-display text-2xl font-bold text-text-primary mb-3">Ready to scan</h2>
               <p className="text-text-secondary font-body max-w-md mx-auto mb-8">
-                Click "Scan My Gmail" to search your inbox for subscription receipts, renewals, and signup confirmations from the last 12 months.
+                Sync Gmail to look for subscription receipts and renewals from the last 24 months.
               </p>
               <button onClick={handleScan} className="px-8 py-3.5 bg-accent-coral text-white font-body font-semibold rounded-xl hover:bg-accent-coral/90 hover:shadow-lg hover:shadow-accent-coral/20 transition-all duration-200 active:scale-[0.98]">
-                Scan My Gmail
+                Sync Gmail
               </button>
             </motion.div>
           </div>

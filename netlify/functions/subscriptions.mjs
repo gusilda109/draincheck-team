@@ -1,11 +1,8 @@
-import { getAuthFromCookie } from '../shared/crypto.mjs';
+import { getSession } from '../shared/crypto.mjs';
 
-export default async (req) => {
-  const auth = getAuthFromCookie(req.headers.get('cookie'));
-  if (!auth) {
-    return Response.json({ error: 'Not authenticated' }, { status: 401 });
-  }
-
-  // No persistent storage in serverless — return empty so user scans fresh each session
-  return Response.json({ subscriptions: [], lastScanned: null });
-};
+export default async function subscriptions(request) {
+  if (request.method !== 'GET') return new Response(null, { status: 405 });
+  const session = getSession(request);
+  if (!session) return Response.json({ error: 'Reconnect Gmail to sync.' }, { status: 401 });
+  return Response.json(session.results ?? { subscriptions: [], lastScanned: null });
+}

@@ -1,112 +1,102 @@
 import { google } from 'googleapis';
 
-const SEARCH_QUERIES = [
-  'subject:(receipt OR invoice) newer_than:12m',
-  'subject:(subscription renew OR renewal OR renews) newer_than:12m',
-  'subject:(welcome to OR thanks for subscribing OR confirm your subscription) newer_than:12m',
-  'subject:(charge OR payment OR billing) from:(noreply OR no-reply OR billing OR payments) newer_than:12m',
-];
+export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+export const SEARCH_QUERY = 'newer_than:24m {subject:receipt subject:invoice subject:subscription subject:renewal subject:payment subject:billing subject:membership subject:чек subject:подписка subject:оплата}';
 
 export function getOAuth2Client() {
-  return new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI
-  );
+  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI } = process.env;
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI) {
+    throw new Error('Google OAuth is not configured in .env');
+  }
+  return new google.auth.OAuth2(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI);
 }
 
-export function getAuthUrl() {
+export async function makeAuthorization(state) {
   const client = getOAuth2Client();
-  return client.generateAuthUrl({
-    access_type: 'offline',
-    prompt: 'consent',
-    scope: [
-      'https://www.googleapis.com/auth/gmail.readonly',
-      'https://www.googleapis.com/auth/userinfo.email',
-    ],
+  const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
+  const url = client.generateAuthUrl({
+    state, code_challenge_method: 'S256', code_challenge: codeChallenge,
+    access_type: 'offline', prompt: 'consent', scope: [GMAIL_SCOPE],
   });
+  return { url, codeVerifier };
 }
 
-export async function getTokens(code) {
-  const client = getOAuth2Client();
-  const { tokens } = await client.getToken(code);
+export async function getTokens(code, codeVerifier) {
+  const { tokens } = await getOAuth2Client().getToken({ code, codeVerifier });
+  if (!tokens.scope?.split(' ').includes(GMAIL_SCOPE) || !tokens.refresh_token) {
+    throw new Error('Readonly permission and offline access are required');
+  }
   return tokens;
 }
 
-export async function getUserEmail(tokens) {
+export function gmailClient(tokens) {
   const client = getOAuth2Client();
   client.setCredentials(tokens);
-  const oauth2 = google.oauth2({ version: 'v2', auth: client });
-  const { data } = await oauth2.userinfo.get();
-  return data.email;
+  client.on('tokens', refreshed => Object.assign(tokens, refreshed));
+  return google.gmail({ version: 'v1', auth: client });
 }
 
-function decodeBody(payload) {
-  if (payload.body?.data) {
-    return Buffer.from(payload.body.data, 'base64url').toString('utf-8');
-  }
-  if (payload.parts) {
-    for (const part of payload.parts) {
-      if (part.mimeType === 'text/plain' && part.body?.data) {
-        return Buffer.from(part.body.data, 'base64url').toString('utf-8');
-      }
-    }
-    for (const part of payload.parts) {
-      const nested = decodeBody(part);
-      if (nested) return nested;
-    }
-  }
-  return '';
+function readableBody(part) {
+  if (part.filename || part.headers?.some(h =>
+    h.name.toLowerCase() === 'content-disposition' && /^attachment\b/i.test(h.value))) return [];
+  if (part.parts) return part.parts.flatMap(readableBody);
+  if (!['text/plain', 'text/html'].includes(part.mimeType) || !part.body?.data) return [];
+  const text = Buffer.from(part.body.data, 'base64url').toString('utf8');
+  return [{ mime: part.mimeType, text }];
 }
 
-export async function searchGmail(tokens) {
-  const client = getOAuth2Client();
-  client.setCredentials(tokens);
-  const gmail = google.gmail({ version: 'v1', auth: client });
+function htmlAsText(html) {
+  const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', euro: '€', pound: '£' };
+  return html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<\/(?:div|p|tr|li)>|<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (original, entity) => {
+      if (!entity.startsWith('#')) return Object.hasOwn(entities, entity) ? entities[entity] : original;
+      const number = /^#x/i.test(entity) ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+      return number <= 0x10ffff ? String.fromCodePoint(number) : original;
+    });
+}
 
-  const allMessageIds = new Set();
-
-  const searchResults = await Promise.all(
-    SEARCH_QUERIES.map(q =>
-      gmail.users.messages.list({ userId: 'me', q, maxResults: 50 })
-    )
-  );
-
-  for (const res of searchResults) {
-    if (res.data.messages) {
-      for (const m of res.data.messages) {
-        allMessageIds.add(m.id);
-      }
+export async function scanGmail(gmail, consume) {
+  const messages = gmail.users.messages;
+  const seen = new Set();
+  const pages = new Set();
+  let pageToken;
+  do {
+    const { data } = await messages.list({ userId: 'me', q: SEARCH_QUERY, maxResults: 100, pageToken });
+    const ids = [];
+    for (const { id } of data.messages ?? []) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
     }
-  }
-
-  const messageIds = [...allMessageIds].slice(0, 150);
-
-  const emails = [];
-  for (let i = 0; i < messageIds.length; i += 20) {
-    const batch = messageIds.slice(i, i + 20);
-    const messages = await Promise.all(
-      batch.map(id =>
-        gmail.users.messages.get({ userId: 'me', id, format: 'full' })
-      )
-    );
-
-    for (const msg of messages) {
-      const headers = msg.data.payload?.headers || [];
-      const getHeader = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';
-
-      const bodyText = decodeBody(msg.data.payload || {});
-
-      emails.push({
-        messageId: msg.data.id,
-        from: getHeader('From'),
-        subject: getHeader('Subject'),
-        date: getHeader('Date'),
-        snippet: msg.data.snippet?.substring(0, 200) || '',
-        body: bodyText.substring(0, 2000),
-      });
+    for (let offset = 0; offset < ids.length; offset += 8) {
+      await Promise.all(ids.slice(offset, offset + 8).map(async id => {
+        let data;
+        try {
+          ({ data } = await messages.get({ userId: 'me', id, format: 'full' }));
+        } catch (error) {
+          if (error.response?.status === 404) return; // Deleted during the scan.
+          throw error;
+        }
+        const payload = data.payload ?? {};
+        const header = name => payload.headers?.find(h => h.name.toLowerCase() === name)?.value ?? '';
+        const parts = readableBody(payload);
+        const plain = parts.find(part => part.mime === 'text/plain' && part.text.trim());
+        const html = parts.find(part => part.mime === 'text/html');
+        const internalDate = Number(data.internalDate);
+        consume({
+          messageId: data.id || id,
+          from: header('from'),
+          subject: header('subject'),
+          date: internalDate ? new Date(internalDate).toISOString() : header('date'),
+          snippet: data.snippet ?? '',
+          body: (plain?.text ?? htmlAsText(html?.text ?? '')).slice(0, 40_000),
+        });
+      }));
     }
-  }
-
-  return emails;
+    pageToken = data.nextPageToken;
+    if (pageToken && pages.has(pageToken)) throw new Error('Gmail repeated a page token');
+    if (pageToken) pages.add(pageToken);
+  } while (pageToken);
 }

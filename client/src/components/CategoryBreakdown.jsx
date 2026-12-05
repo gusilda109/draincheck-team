@@ -1,22 +1,18 @@
 import { motion } from 'framer-motion';
 import { getCategoryColor } from '../utils/categories';
-import { monthlyPrice, formatCurrency } from '../utils/formatters';
+import { monthlyPrice, formatCurrency, sumByCurrency } from '../utils/formatters';
 
 export default function CategoryBreakdown({ subscriptions }) {
-  // Calculate spend per category
-  const categorySpend = {};
-  for (const sub of subscriptions) {
-    const mp = monthlyPrice(sub.price, sub.frequency) || 0;
-    categorySpend[sub.category] = (categorySpend[sub.category] || 0) + mp;
-  }
+  const active = subscriptions.filter(sub => sub.status === 'active');
+  const categories = [...new Set(active.map(sub => sub.category))].sort();
+  const totals = new Map(sumByCurrency(active, sub => monthlyPrice(sub.price, sub.frequency)));
+  const rows = categories.flatMap(category =>
+    sumByCurrency(active.filter(sub => sub.category === category), sub => monthlyPrice(sub.price, sub.frequency))
+      .filter(([, amount]) => amount > 0)
+      .map(([currency, amount]) => ({ category, currency, amount }))
+  );
 
-  const sorted = Object.entries(categorySpend)
-    .sort(([, a], [, b]) => b - a)
-    .filter(([, amount]) => amount > 0);
-
-  if (sorted.length === 0) return null;
-
-  const maxSpend = sorted[0][1];
+  if (!rows.length) return null;
 
   return (
     <motion.div
@@ -30,13 +26,13 @@ export default function CategoryBreakdown({ subscriptions }) {
       </h3>
 
       <div className="space-y-4">
-        {sorted.map(([category, amount], i) => {
+        {rows.map(({ category, currency, amount }, i) => {
           const color = getCategoryColor(category);
-          const width = (amount / maxSpend) * 100;
+          const width = (amount / totals.get(currency)) * 100;
 
           return (
             <motion.div
-              key={category}
+              key={`${category}-${currency}`}
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.4 + i * 0.05, duration: 0.4 }}
@@ -44,7 +40,7 @@ export default function CategoryBreakdown({ subscriptions }) {
               <div className="flex justify-between items-center mb-1.5">
                 <span className="text-text-secondary text-sm font-body">{category}</span>
                 <span className="font-mono text-sm font-medium" style={{ color }}>
-                  {formatCurrency(amount)}/mo
+                  {formatCurrency(amount, currency)}/mo
                 </span>
               </div>
               <div className="h-3 bg-surface-overlay rounded-full overflow-hidden">
