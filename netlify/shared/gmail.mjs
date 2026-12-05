@@ -3,6 +3,10 @@ import { google } from 'googleapis';
 export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const SEARCH_QUERY = 'newer_than:24m {subject:receipt subject:invoice subject:subscription subject:renewal subject:payment subject:billing subject:membership subject:чек subject:подписка subject:оплата}';
 
+export function oauthConfigured() {
+  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI);
+}
+
 export function getOAuth2Client() {
   const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI } = process.env;
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI) {
@@ -16,7 +20,7 @@ export async function makeAuthorization(state) {
   const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
   const url = client.generateAuthUrl({
     state, code_challenge_method: 'S256', code_challenge: codeChallenge,
-    access_type: 'offline', prompt: 'consent', scope: [GMAIL_SCOPE],
+    access_type: 'offline', prompt: 'consent select_account', scope: [GMAIL_SCOPE],
   });
   return { url, codeVerifier };
 }
@@ -57,13 +61,20 @@ function htmlAsText(html) {
     });
 }
 
-export async function scanGmail(gmail, consume) {
+export async function fetchMailboxAddress(tokens) {
+  const { data } = await gmailClient(tokens).users.getProfile({ userId: 'me' });
+  if (!data.emailAddress) throw new Error('Gmail profile is missing its email address');
+  return data.emailAddress;
+}
+
+export async function scanGmail(gmail, consume, { after } = {}) {
   const messages = gmail.users.messages;
+  const query = after ? `${SEARCH_QUERY} after:${Math.floor(after / 1000)}` : SEARCH_QUERY;
   const seen = new Set();
   const pages = new Set();
   let pageToken;
   do {
-    const { data } = await messages.list({ userId: 'me', q: SEARCH_QUERY, maxResults: 100, pageToken });
+    const { data } = await messages.list({ userId: 'me', q: query, maxResults: 100, pageToken });
     const ids = [];
     for (const { id } of data.messages ?? []) {
       if (!id || seen.has(id)) continue;

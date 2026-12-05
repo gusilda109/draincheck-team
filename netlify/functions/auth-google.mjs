@@ -1,8 +1,9 @@
-import { makeAuthorization } from '../shared/gmail.mjs';
+import { makeAuthorization, oauthConfigured } from '../shared/gmail.mjs';
 import { newFlow, randomId } from '../shared/crypto.mjs';
 
 export default async function authorize(request) {
   if (request.method !== 'GET') return new Response(null, { status: 405 });
+  if (!oauthConfigured()) return new Response(null, { status: 302, headers: { Location: '/' } });
   try {
     const state = randomId();
     const { url, codeVerifier } = await makeAuthorization(state);

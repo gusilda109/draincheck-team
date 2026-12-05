@@ -1,16 +1,11 @@
-import { endSession, getSession } from '../shared/crypto.mjs';
-import { syncSession } from '../shared/sync.mjs';
+import { getSession } from '../shared/crypto.mjs';
+import { snapshot, syncSession } from '../shared/sync.mjs';
 
 export default async function scan(request) {
   if (request.method !== 'POST') return new Response(null, { status: 405 });
-  const session = getSession(request);
-  if (!session) return Response.json({ error: 'Reconnect Gmail to sync.' }, { status: 401 });
-  try {
-    return Response.json(await syncSession(session));
-  } catch (error) {
-    if (!session.expires) return Response.json({ error: error.message }, {
-      status: 401, headers: { 'Set-Cookie': endSession(request) },
-    });
-    return Response.json({ error: error.message }, { status: 502 });
-  }
+  const profile = getSession(request);
+  if (!profile) return Response.json({ error: 'Подключите Gmail в этом браузере.' }, { status: 401 });
+  const full = new URL(request.url).searchParams.get('full') === '1';
+  void syncSession(profile, { full });
+  return Response.json(snapshot(profile), { status: profile.pending ? 202 : 200 });
 }

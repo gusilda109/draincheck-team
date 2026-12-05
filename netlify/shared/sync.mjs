@@ -1,26 +1,61 @@
+import { digest, currentTracker, saveTracker } from './crypto.mjs';
 import { gmailClient, scanGmail } from './gmail.mjs';
 import { parseReceipt, summarizeReceipts } from './extract.mjs';
 
-export function syncSession(session) {
-  if (session.pending) return session.pending;
-  session.lastAttempt = Date.now();
-  session.pending = (async () => {
-    const receipts = [];
+const TWO_DAYS = 2 * 86_400_000;
+
+export function snapshot(profile) {
+  return {
+    subscriptions: profile.results?.subscriptions ?? [],
+    emailsScanned: profile.results?.emailsScanned ?? 0,
+    lastScanned: profile.results?.lastScanned ?? null,
+    needsConsent: profile.needsConsent,
+    error: profile.lastError ?? null,
+    syncing: Boolean(profile.pending),
+    interval: profile.interval ?? Number(process.env.SYNC_INTERVAL_MINUTES ?? 60),
+  };
+}
+
+export function syncSession(profile, { full = false } = {}) {
+  if (profile !== currentTracker() || profile.needsConsent) return Promise.resolve();
+  if (profile.pending) return profile.pending;
+  const started = Date.now();
+  const lastFull = profile.lastFull ?? 0;
+  const fromScratch = full || !profile.scanStarted || started - lastFull > 15 * TWO_DAYS;
+  const after = fromScratch ? undefined : profile.scanStarted - TWO_DAYS;
+  profile.lastAttempt = started;
+  profile.pending = (async () => {
+    const tokens = { ...profile.tokens };
+    const parsed = new Map(fromScratch ? [] : profile.receipts ?? []);
     let emailsScanned = 0;
-    await scanGmail(gmailClient(session.tokens), email => {
+    await scanGmail(gmailClient(tokens), email => {
       emailsScanned++;
       const receipt = parseReceipt(email);
-      if (receipt) receipts.push(receipt);
-    });
-    const lastScanned = new Date().toISOString();
-    session.results = { subscriptions: summarizeReceipts(receipts), emailsScanned, lastScanned };
-    return session.results;
+      if (receipt) {
+        receipt.transaction = receipt.transaction ? digest(receipt.transaction) : null;
+        parsed.set(email.messageId, receipt);
+      } else {
+        parsed.delete(email.messageId);
+      }
+    }, { after });
+    const cutoff = new Date(started);
+    cutoff.setUTCMonth(cutoff.getUTCMonth() - 24);
+    const receipts = [...parsed].filter(([, receipt]) => !receipt.receivedAt || receipt.receivedAt >= cutoff.toISOString());
+    const results = {
+      subscriptions: summarizeReceipts(receipts.map(([, receipt]) => receipt)),
+      emailsScanned, lastScanned: new Date().toISOString(),
+    };
+    saveTracker(profile, { tokens, receipts, results, scanStarted: started, lastFull: fromScratch ? started : lastFull, lastError: null });
   })().catch(error => {
-    if (error.response?.status === 401 || error.response?.data?.error === 'invalid_grant') {
-      session.expires = 0;
-      throw new Error('Reconnect Gmail to renew access.', { cause: error });
+    const needsConsent = error.response?.status === 401 || error.response?.data?.error === 'invalid_grant';
+    try {
+      saveTracker(profile, {
+        needsConsent,
+        lastError: needsConsent ? 'Google попросил заново подключить Gmail.' : 'Не удалось обновить Gmail. Сохранён предыдущий результат.',
+      });
+    } catch {
+      profile.lastError = 'Не удалось сохранить данные на этом компьютере.';
     }
-    throw new Error('Gmail scan failed. Please try again.', { cause: error });
-  }).finally(() => { delete session.pending; });
-  return session.pending;
+  }).finally(() => { delete profile.pending; });
+  return profile.pending;
 }

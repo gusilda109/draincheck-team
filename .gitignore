@@ -49,3 +49,7 @@ target/
 .DS_Store
 Thumbs.db
 .vite/
+
+# Local Gmail credentials and extracted records
+.draincheck/
+client_secret*.json

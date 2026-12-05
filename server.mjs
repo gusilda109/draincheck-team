@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import authorize from './netlify/functions/auth-google.mjs';
 import callback from './netlify/functions/auth-callback.mjs';
@@ -6,7 +8,9 @@ import me from './netlify/functions/auth-me.mjs';
 import logout from './netlify/functions/auth-logout.mjs';
 import scan from './netlify/functions/scan.mjs';
 import subscriptions from './netlify/functions/subscriptions.mjs';
-import { liveSessions } from './netlify/shared/crypto.mjs';
+import setup, { initializeOAuth } from './netlify/functions/setup.mjs';
+import settings from './netlify/functions/settings.mjs';
+import { currentTracker, initializeTracker } from './netlify/shared/crypto.mjs';
 import { syncSession } from './netlify/shared/sync.mjs';
 
 const port = Number(process.env.PORT || 8899);
@@ -16,14 +20,28 @@ process.env.GOOGLE_REDIRECT_URI ||= callbackUrl;
 if (process.env.GOOGLE_REDIRECT_URI !== callbackUrl) {
   throw new Error(`GOOGLE_REDIRECT_URI must be ${callbackUrl} for the local server.`);
 }
-const minutes = Number(process.env.SYNC_INTERVAL_MINUTES || 0);
+const minutes = Number(process.env.SYNC_INTERVAL_MINUTES ?? 60);
 if (!Number.isInteger(minutes) || minutes < 0 || !Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('Use a valid PORT and a non-negative integer SYNC_INTERVAL_MINUTES.');
 }
 
+const localDataRoot = {
+  darwin: () => join(homedir(), 'Library', 'Application Support'),
+  win32: () => process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+};
+const dataRoot = localDataRoot[process.platform]?.() ?? process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share');
+const dataDirectory = process.env.TRACKER_DATA_DIR || join(dataRoot, 'DrainCheck');
+try {
+  initializeTracker(dataDirectory);
+  initializeOAuth(dataDirectory);
+} catch {
+  console.error('Не удалось прочитать локальное хранилище DrainCheck. Проверьте файлы и права доступа.');
+  process.exit(1);
+}
+
 const routes = new Map([
   ['/auth/google', authorize], ['/auth/google/callback', callback], ['/auth/me', me],
-  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions],
+  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions], ['/api/settings', settings], ['/api/setup', setup],
 ]);
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 const dist = new URL('./client/dist/', import.meta.url);
@@ -65,7 +83,22 @@ function listen(host) {
         res.writeHead(403).end();
         return;
       }
-      const request = new Request(url, { method: req.method, headers: req.headers });
+      let body;
+      if (req.method === 'POST' && url.pathname === '/api/setup') {
+        const parts = [];
+        let size = 0;
+        for await (const part of req.iterator({ destroyOnReturn: false })) {
+          size += part.length;
+          if (size > 16_384) {
+            req.resume();
+            res.writeHead(413).end();
+            return;
+          }
+          parts.push(part);
+        }
+        body = Buffer.concat(parts);
+      }
+      const request = new Request(url, { method: req.method, headers: req.headers, body });
       const response = await handle(request);
       for (const [name, value] of response.headers) {
         if (name !== 'set-cookie') res.setHeader(name, value);
@@ -88,10 +121,14 @@ function listen(host) {
 listen('127.0.0.1');
 listen('::1');
 
-setInterval(() => {
-  for (const session of liveSessions().values()) {
-    if (minutes > 0 && session.lastAttempt && Date.now() - session.lastAttempt >= minutes * 60_000) {
-      void syncSession(session).catch(() => {});
-    }
+function syncWhenDue() {
+  const profile = currentTracker();
+  if (!profile || profile.pending || profile.needsConsent || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) return;
+  const interval = profile.interval ?? minutes;
+  if (interval > 0 && Date.now() - (profile.lastAttempt ?? profile.scanStarted ?? 0) >= interval * 60_000) {
+    void syncSession(profile);
   }
-}, 30_000).unref();
+}
+
+syncWhenDue();
+setInterval(syncWhenDue, 30_000).unref();

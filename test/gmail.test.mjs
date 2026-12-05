@@ -63,3 +63,14 @@ test('authorization URL requests Gmail readonly and uses PKCE S256', async () =>
   assert.equal(query.get('code_challenge_method'), 'S256');
   assert.notEqual(query.get('code_challenge'), authorization.codeVerifier);
 });
+
+test('incremental Gmail searches use the checkpoint as epoch seconds', async () => {
+  const after = Date.parse('2026-01-01T00:00:00Z');
+  const gmail = { users: { messages: {
+    async list({ q }) {
+      assert.equal(q, `${SEARCH_QUERY} after:${after / 1000}`);
+      return { data: {} };
+    },
+  } } };
+  await scanGmail(gmail, () => assert.fail('No messages returned'), { after });
+});
