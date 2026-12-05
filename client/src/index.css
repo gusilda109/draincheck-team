@@ -118,3 +118,13 @@ tbody tr:hover { background: #fafbf6; }
   .summary > div { padding: 12px 16px; }
   .setting-row { align-items: flex-start; flex-direction: column; }
 }
+
+.mail-demo-toolbar, .demo-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin-bottom: 20px;
+}
+.demo-links { margin: 20px 0 0; }
+.mail-demo-toolbar a, .demo-links a { font-size: .9rem; }

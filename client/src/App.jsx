@@ -3,7 +3,9 @@ import { demoScan } from './data/demoSubscriptions';
 import Connect from './components/Connect';
 import Tracker, { Settings } from './components/Tracker';
 
-const DEMO = new URLSearchParams(window.location.search).get('demo') === '1';
+const MODE = new URLSearchParams(window.location.search).get('demo');
+const DEMO = MODE === '1';
+const MAIL_DEMO = MODE === 'mail';
 const EMPTY = { subscriptions: [], lastScanned: null };
 const ANONYMOUS = { authenticated: false, configured: false };
 
@@ -16,18 +18,28 @@ async function request(path, method = 'GET', signal) {
 }
 
 export default function App() {
-  const [account, setAccount] = useState(DEMO ? ANONYMOUS : null);
+  const [account, setAccount] = useState(DEMO || MAIL_DEMO ? ANONYMOUS : null);
   const [data, setData] = useState(() => DEMO ? demoScan() : EMPTY);
   const [page, setPage] = useState('tracker');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(null);
+  const [mailNotice, setMailNotice] = useState(null);
   const authenticated = account?.authenticated;
 
   useEffect(() => {
-    if (DEMO) return;
+    if (DEMO || MAIL_DEMO) return;
     const controller = new AbortController();
     request('/auth/me', 'GET', controller.signal).then(setAccount).catch(() => {
       if (!controller.signal.aborted) setError('Не удалось связаться с локальным сервером.');
+    });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!MAIL_DEMO) return;
+    const controller = new AbortController();
+    request('/api/mail-demo', 'GET', controller.signal).then(setData).catch(failure => {
+      if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
   }, []);
@@ -70,9 +82,21 @@ export default function App() {
       setData(demoScan());
       return;
     }
+    if (MAIL_DEMO) {
+      setMailNotice(null);
+      void perform(async () => setData(await request('/api/mail-demo')));
+      return;
+    }
     void perform(async () => {
       setData(await request(full ? '/api/scan?full=1' : '/api/scan', 'POST'));
       setPage('tracker');
+    });
+  }
+
+  function sendTestReceipt() {
+    void perform(async () => {
+      await request('/api/mail-demo', 'POST');
+      setMailNotice('Тестовый чек доставлен. Нажмите «Проверить почту», чтобы обработать его.');
     });
   }
 
@@ -90,15 +114,15 @@ export default function App() {
     });
   }
 
-  const showTracker = DEMO || authenticated;
+  const showTracker = DEMO || MAIL_DEMO || authenticated;
   return (
     <div className="shell">
       <header className="app-header">
         <div className="header-inner">
-          <a href={DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">D</span>DrainCheck</a>
+          <a href={MAIL_DEMO ? '/?demo=mail' : DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">D</span>DrainCheck</a>
           {showTracker && (
             <nav aria-label="Навигация">
-              {DEMO ? <a href="/">Подключить Gmail</a> : (
+              {DEMO || MAIL_DEMO ? <a href="/">Подключить Gmail</a> : (
                 <>
                   <button aria-current={page === 'tracker' ? 'page' : undefined} onClick={() => setPage('tracker')}>Подписки</button>
                   <button aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')}>Настройки</button>
@@ -109,11 +133,18 @@ export default function App() {
         </div>
       </header>
       <main className="workspace">
+        {MAIL_DEMO && (
+          <section className="mail-demo-toolbar" aria-label="Тестовый почтовый ящик">
+            <button className="button" disabled={working} onClick={sendTestReceipt}>Отправить тестовый чек</button>
+            <a href="http://127.0.0.1:8025/" target="_blank" rel="noreferrer">Открыть ящик Mailpit ↗</a>
+          </section>
+        )}
+        {mailNotice && <p className="plain-notice" role="status">{mailNotice}</p>}
         {(error || data.error) && <p className="notice" role="alert">{error || data.error}{data.needsConsent && <a href="/auth/google">Подключить Gmail снова</a>}</p>}
         {showTracker ? (
           page === 'settings'
             ? <Settings account={account} data={data} updateInterval={updateInterval} sync={sync} disconnect={disconnect} working={working} />
-            : <Tracker account={account} data={data} demo={DEMO} sync={sync} working={working} />
+            : <Tracker account={account} data={data} demo={DEMO} mailDemo={MAIL_DEMO} sync={sync} working={working} />
         ) : account ? (
           <Connect account={account} onConfigured={() => setAccount(previous => ({ ...previous, configured: true }))} />
         ) : !error && <p className="loading" role="status">Загрузка…</p>}

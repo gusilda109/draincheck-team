@@ -6,6 +6,7 @@ import authorize from './netlify/functions/auth-google.mjs';
 import callback from './netlify/functions/auth-callback.mjs';
 import me from './netlify/functions/auth-me.mjs';
 import logout from './netlify/functions/auth-logout.mjs';
+import mailDemo from './netlify/functions/mail-demo.mjs';
 import scan from './netlify/functions/scan.mjs';
 import subscriptions from './netlify/functions/subscriptions.mjs';
 import setup, { initializeOAuth } from './netlify/functions/setup.mjs';
@@ -41,7 +42,7 @@ try {
 
 const routes = new Map([
   ['/auth/google', authorize], ['/auth/google/callback', callback], ['/auth/me', me],
-  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions], ['/api/settings', settings], ['/api/setup', setup],
+  ['/auth/logout', logout], ['/api/scan', scan], ['/api/subscriptions', subscriptions], ['/api/settings', settings], ['/api/setup', setup], ['/api/mail-demo', mailDemo],
 ]);
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 const dist = new URL('./client/dist/', import.meta.url);
