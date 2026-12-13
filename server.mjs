@@ -1,3 +1,4 @@
+import { consentPage, hasConsent } from './netlify/shared/consent.mjs';
 import { createServer } from 'node:http';
 import { dataDirectory } from './netlify/shared/data-directory.mjs';
 import { readFile } from 'node:fs/promises';
@@ -45,6 +46,7 @@ const dist = new URL('./client/dist/', import.meta.url);
 
 async function handle(request) {
   const url = new URL(request.url);
+  if (url.pathname === '/privacy' && request.method === 'GET') return consentPage({ privacy: true });
   const route = routes.get(url.pathname);
   if (route) return route(request);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
@@ -79,7 +81,21 @@ function listen(host) {
         res.writeHead(403).end();
         return;
       }
-      const request = new Request(url, { method: req.method, headers: req.headers });
+      let body;
+      if (req.method === 'POST' && url.pathname === '/auth/google') {
+        if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+          res.writeHead(415).end(); return;
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 4096) { res.writeHead(413).end(); return; }
+          chunks.push(chunk);
+        }
+        body = Buffer.concat(chunks);
+      }
+      const request = new Request(url, { method: req.method, headers: req.headers, body });
       const response = await handle(request);
       for (const [name, value] of response.headers) {
         if (name !== 'set-cookie') res.setHeader(name, value);
@@ -105,7 +121,7 @@ listen('::1');
 function syncWhenDue() {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) return;
   for (const profile of currentTrackers()) {
-  if (profile.pending || profile.needsConsent) continue;
+  if (profile.pending || profile.needsConsent || !hasConsent(profile)) continue;
   const interval = profile.interval ?? minutes;
   if (interval > 0 && Date.now() - (profile.lastAttempt ?? profile.scanStarted ?? 0) >= interval * 60_000) {
     void syncSession(profile);

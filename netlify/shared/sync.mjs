@@ -1,3 +1,4 @@
+import { hasConsent } from './consent.mjs';
 import { digest, isCurrentTracker, saveTracker } from './crypto.mjs';
 import { gmailClient, scanGmail } from './gmail.mjs';
 import { parseReceipt, summarizeReceipts } from './extract.mjs';
@@ -9,15 +10,15 @@ export function snapshot(profile) {
     subscriptions: profile.results?.subscriptions ?? [],
     emailsScanned: profile.results?.emailsScanned ?? 0,
     lastScanned: profile.results?.lastScanned ?? null,
-    needsConsent: profile.needsConsent,
-    error: profile.lastError ?? null,
+    needsConsent: profile.needsConsent || !hasConsent(profile),
+    error: !hasConsent(profile) ? 'Подтвердите согласие на обработку данных и подключите Gmail снова.' : profile.lastError ?? null,
     syncing: Boolean(profile.pending),
     interval: profile.interval ?? Number(process.env.SYNC_INTERVAL_MINUTES ?? 60),
   };
 }
 
 export function syncSession(profile, { full = false } = {}) {
-  if (!isCurrentTracker(profile) || profile.needsConsent) return Promise.resolve();
+  if (!isCurrentTracker(profile) || profile.needsConsent || !hasConsent(profile)) return Promise.resolve();
   if (profile.pending) return profile.pending;
   const started = Date.now();
   const lastFull = profile.lastFull ?? 0;

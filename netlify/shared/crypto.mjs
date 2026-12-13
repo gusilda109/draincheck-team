@@ -55,11 +55,11 @@ function expireFlows(now = Date.now()) {
   for (const [id, flow] of pending) if (flow.expires <= now) pending.delete(id);
 }
 
-export function newFlow(request, state, codeVerifier) {
+export function newFlow(request, state, codeVerifier, consent) {
   expireFlows();
   pending.delete(readCookie(request, STATE_COOKIE));
   const id = randomId();
-  pending.set(id, { state, codeVerifier, expires: Date.now() + STATE_SECONDS * 1000 });
+  pending.set(id, { state, codeVerifier, consent, expires: Date.now() + STATE_SECONDS * 1000 });
   return cookie(request, STATE_COOKIE, id, STATE_SECONDS);
 }
 
@@ -70,14 +70,14 @@ export function consumeFlow(request, state) {
   if (!flow || !/^[\w-]{43}$/.test(state || '')) return null;
   if (!timingSafeEqual(Buffer.from(state), Buffer.from(flow.state))) return null;
   pending.delete(id);
-  return flow.codeVerifier;
+  return flow;
 }
 
-export function startSession(request, email, tokens) {
+export function startSession(request, email, tokens, consent) {
   const key = email.toLowerCase();
   const id = randomId();
   const { pending: activeScan, ...previous } = trackers.get(key) ?? {};
-  const profile = { ...previous, email, tokens, needsConsent: false, lastError: null, sessionDigest: digest(id) };
+  const profile = { ...previous, email, tokens, consent, needsConsent: false, lastError: null, sessionDigest: digest(id) };
   const next = new Map(trackers);
   next.set(key, profile);
   persist(next);
