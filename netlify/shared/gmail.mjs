@@ -1,7 +1,7 @@
 import { google } from 'googleapis';
 
 export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
-export const SEARCH_QUERY = 'newer_than:24m {subject:receipt subject:invoice subject:subscription subject:renewal subject:payment subject:billing subject:membership subject:чек subject:подписка subject:оплата}';
+export const SEARCH_QUERY = 'newer_than:24m {subject:receipt subject:invoice subject:subscription subject:renewal subject:payment subject:billing subject:membership subject:чек subject:подписка subject:оплата subject:продление subject:списание from:check.yandex.ru}';
 
 export function oauthConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI);
@@ -58,7 +58,9 @@ export function htmlAsText(html) {
       if (!entity.startsWith('#')) return Object.hasOwn(entities, entity) ? entities[entity] : original;
       const number = /^#x/i.test(entity) ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
       return number <= 0x10ffff ? String.fromCodePoint(number) : original;
-    });
+    }).replace(/[\u200b-\u200d\ufeff]/g, '')
+    .replace(/[^\S\r\n]+/g, ' ')
+    .split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n');
 }
 
 export async function fetchMailboxAddress(tokens) {

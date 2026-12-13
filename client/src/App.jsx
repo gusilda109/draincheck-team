@@ -52,7 +52,7 @@ export default function App() {
     } catch (failure) {
       if (signal.aborted) return;
       if (failure.unauthorized) setAccount(previous => ({ ...previous, authenticated: false }));
-      else setError('Не удалось обновить список. Проверьте, запущен ли DrainCheck.');
+      else setError('Не удалось обновить список. Проверьте, запущен ли eho.');
     }
   }, []);
 
@@ -121,7 +121,7 @@ export default function App() {
     <div className="shell">
       <header className="app-header">
         <div className="header-inner">
-          <a href={PUBLIC_DEMO ? '/?demo=public' : MAIL_DEMO ? '/?demo=mail' : DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">D</span>DrainCheck</a>
+          <a href={PUBLIC_DEMO ? '/?demo=public' : MAIL_DEMO ? '/?demo=mail' : DEMO ? '/?demo=1' : '/'} className="brand"><span aria-hidden="true">e</span>eho</a>
           {showTracker && (
             <nav aria-label="Навигация">
               {DEMO || MAIL_DEMO || PUBLIC_DEMO ? <a href="/">Подключить Gmail</a> : (

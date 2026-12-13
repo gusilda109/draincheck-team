@@ -40,6 +40,7 @@ out/
 .netlify/
 .env
 .env.*
+.eho-data-fresh
 !.env.example
 *.log
 .venv/

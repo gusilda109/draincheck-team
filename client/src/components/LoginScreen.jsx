@@ -28,7 +28,7 @@ export default function LoginScreen({ onDemo }) {
                 <line x1="9" y1="21" x2="19" y2="21" stroke="#FF6B6B" strokeWidth="1" opacity="0.25" />
               </svg>
               <h1 className="font-display text-3xl font-bold text-text-primary tracking-tight">
-                Draincheck
+                eho
               </h1>
             </div>
             <p className="text-text-secondary text-base font-body leading-relaxed">

@@ -1,6 +1,22 @@
 // Receipt classification and subscription detection
 
 const KNOWN_SERVICES = {
+  'кинопоиск': { name: 'Кинопоиск', category: 'Entertainment' },
+  'кинопоиске': { name: 'Кинопоиск', category: 'Entertainment' },
+  'kinopoisk': { name: 'Кинопоиск', category: 'Entertainment' },
+  'start': { name: 'START', category: 'Entertainment' },
+  'иви': { name: 'Иви', category: 'Entertainment' },
+  'ivi': { name: 'Иви', category: 'Entertainment' },
+  'okko': { name: 'Okko', category: 'Entertainment' },
+  'окко': { name: 'Okko', category: 'Entertainment' },
+  'wink': { name: 'Wink', category: 'Entertainment' },
+  'kion': { name: 'KION', category: 'Entertainment' },
+  'vk музыка': { name: 'VK Музыка', category: 'Entertainment' },
+  'вк музыка': { name: 'VK Музыка', category: 'Entertainment' },
+  'сберпрайм': { name: 'СберПрайм', category: 'Entertainment' },
+  'мтс premium': { name: 'МТС Premium', category: 'Entertainment' },
+  'мтс премиум': { name: 'МТС Premium', category: 'Entertainment' },
+
   'яндекс плюс': { name: 'Яндекс Плюс', category: 'Entertainment' },
   'yandex plus': { name: 'Яндекс Плюс', category: 'Entertainment' },
   'hirehi': { name: 'HireHi', category: 'Productivity' },
@@ -117,6 +133,13 @@ function parseMoney(text) {
     });
   }
   const lines = text.split(/\r?\n/);
+  // Prefer final totals over item prices, VAT and promotional amounts.
+  for (const [index, line] of lines.entries()) {
+    const total = /^\s*(?:итого(?: к оплате)?|всего к оплате)\s*[:—-]?\s*(.*)$/i.exec(line);
+    if (!total) continue;
+    const value = candidates(total[1])[0] ?? (!total[1].trim() ? candidates(lines[index + 1] ?? '')[0] : null);
+    if (value) return value;
+  }
   for (const [index, line] of lines.entries()) {
     const label = TOTAL_LABEL.exec(line);
     if (!label || /subtotal|tax total|discount|refund/i.test(line.slice(0, label.index + label[0].length))) continue;
@@ -155,7 +178,9 @@ function readDate(text) {
 
 function knownProduct(value) {
   const text = value.toLowerCase();
+  if (/(?:^|[^\p{L}\p{N}])start\s+на\s+кинопоиск[еа]?(?![\p{L}\p{N}])/iu.test(text)) return KNOWN_SERVICES.start;
   return SERVICES.find(([keyword]) => {
+    if (keyword === 'start' && !/(?:подписк[аиу]|subscription(?: for)?)\s+start\b|\bstart\s+subscription/iu.test(text)) return false;
     const index = text.indexOf(keyword);
     return index >= 0 && !/[\p{L}\p{N}]/u.test(text[index - 1] ?? '')
       && !/[\p{L}\p{N}]/u.test(text[index + keyword.length] ?? '');
@@ -171,7 +196,7 @@ function identifyService(from, subject, body, tariff) {
     .filter(line => /^\s*(?:подписка\s+|subscription\s+(?:for\s+)?)/i.test(line))
     .map(knownProduct).find(Boolean);
   const fromName = from.match(/^\s*"?([^<"@]+)"?\s*</)?.[1]?.trim();
-  return knownProduct(subject) ?? knownProduct(tariff ?? '') ?? product ?? senderService?.[1] ?? (sender && {
+  return knownProduct(tariff ?? '') ?? product ?? knownProduct(subject) ?? senderService?.[1] ?? (sender && {
     name: fromName && !/^(?:billing|payments|support|no.?reply|receipts)$/i.test(fromName)
       ? fromName.slice(0, 80) : sender,
     category: 'Other',
@@ -194,12 +219,12 @@ const CANCELLED = /\b(?:(?:subscription|membership|plan) (?:was |has been |is )?
 const UPCOMING = /\b(?:upcoming (?:renewal|charge|payment|invoice)|will (?:renew|be charged)|scheduled payment|renewal reminder|payment due)\b|будет списан|предстоящее списание/i;
 const PAID = /\b(?:amount paid|payment (?:received|successful|confirmed)|(?:was|were) charged|paid on|paid invoice|your receipt|payment receipt|renewed successfully)\b|оплачено|кассовый чек|оплата прошла|оплата(?: подписки)? успешна/i;
 const BILLING = /\b(?:receipt|invoice|payment|charged|billing|renewal|subscription|membership)\b|чек|сч[её]т|оплат|подписк/i;
-const REFUND = /\b(?:refund (?:issued|processed|confirmation)|refunded|credit note)\b|возврат средств/i;
+const REFUND = /\b(?:refund (?:issued|processed|confirmation)|refunded|credit note)\b|возврат средств|возврат прихода/i;
 
 export function parseReceipt(email) {
   const { from = '', subject = '', body = '', snippet = '', messageId } = email;
   const text = `${subject}\n${body || snippet}`;
-  if (!BILLING.test(text) || REFUND.test(subject) || !BILLING.test(subject) && !PAID.test(text)) return null;
+  if (!BILLING.test(text) || REFUND.test(subject) || /кассовый чек\s*\/\s*возврат/i.test(text) || !BILLING.test(subject) && !PAID.test(text)) return null;
   const content = body || snippet;
   const tariff = /^[ \t]*\*?(?:тариф|период подписки)\*?[ \t]*:\*?[ \t]*([^\r\n]+)$/im.exec(content)?.[1];
   const forwardedHeaders = /^(?:fwd?|пересл(?:ано)?)[ \t]*:/i.test(subject) ? content.slice(0, 2400) : '';
@@ -220,7 +245,7 @@ export function parseReceipt(email) {
   const received = new Date(email.date || NaN);
   const receivedAt = Number.isFinite(+received) ? received.toISOString() : '';
   const forwardedDate = /^[ \t]*(?:Date|Дата):[ \t]*([^\r\n]+)/im.exec(forwardedHeaders)?.[1];
-  const paymentDate = /(?:paid on|(?:charge|payment|transaction|receipt) date|дата (?:платежа|оплаты))\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
+  const paymentDate = /(?:paid on|(?:charge|payment|transaction|receipt) date|дата (?:платежа|оплаты)|(?:^|\n)\s*когда)\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
   const nextDate = /(?:next (?:billing|payment|charge|renewal)(?: date)?|renewal date|renews? on|will be charged on|следующее списание|дата продления)\s*[:–-]?\s*([^\n]{1,48})/i.exec(text);
   const transaction = /(?:\b(?:receipt|order|invoice|transaction|payment)\s*(?:id|no\.|number|#)|(?:чек|заказ)\s*№)\s*[:#]?\s*([\w-]{3,48})/i.exec(text)?.[1]?.toLowerCase();
   return {

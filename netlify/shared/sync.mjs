@@ -1,4 +1,4 @@
-import { digest, currentTracker, saveTracker } from './crypto.mjs';
+import { digest, isCurrentTracker, saveTracker } from './crypto.mjs';
 import { gmailClient, scanGmail } from './gmail.mjs';
 import { parseReceipt, summarizeReceipts } from './extract.mjs';
 
@@ -17,7 +17,7 @@ export function snapshot(profile) {
 }
 
 export function syncSession(profile, { full = false } = {}) {
-  if (profile !== currentTracker() || profile.needsConsent) return Promise.resolve();
+  if (!isCurrentTracker(profile) || profile.needsConsent) return Promise.resolve();
   if (profile.pending) return profile.pending;
   const started = Date.now();
   const lastFull = profile.lastFull ?? 0;

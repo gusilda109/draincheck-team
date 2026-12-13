@@ -7,25 +7,36 @@ const SESSION_SECONDS = 365 * 24 * 3600;
 const STATE_SECONDS = 600;
 const pending = new Map();
 let vault;
-let tracker;
+let trackers = new Map();
 
 export const randomId = () => randomBytes(32).toString('base64url');
 export const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
 export function initializeTracker(directory) {
   vault = openVault(directory);
-  tracker = vault.read();
+  const stored = vault.read();
+  const profiles = Array.isArray(stored) ? stored : stored ? [stored] : [];
+  trackers = new Map(profiles.map(profile => [profile.email.toLowerCase(), profile]));
+  pending.clear();
 }
 
-export function currentTracker() {
-  return tracker;
+export function currentTrackers() {
+  return [...trackers.values()];
+}
+
+export function isCurrentTracker(profile) {
+  return Boolean(profile && trackers.get(profile.email.toLowerCase()) === profile);
+}
+
+function persist(next) {
+  vault.write([...next.values()].map(({ pending: activeScan, ...profile }) => profile));
 }
 
 export function saveTracker(profile, changes) {
-  if (profile !== tracker) return false;
-  const next = { ...profile, ...changes };
-  const { pending: activeScan, ...snapshot } = next;
-  vault.write(snapshot);
+  if (!isCurrentTracker(profile)) return false;
+  const next = new Map(trackers);
+  next.set(profile.email.toLowerCase(), { ...profile, ...changes });
+  persist(next);
   Object.assign(profile, changes);
   return true;
 }
@@ -63,26 +74,32 @@ export function consumeFlow(request, state) {
 }
 
 export function startSession(request, email, tokens) {
-  if (tracker && tracker.email.toLowerCase() !== email.toLowerCase()) return null;
+  const key = email.toLowerCase();
   const id = randomId();
-  const { pending: activeScan, ...previous } = tracker ?? {};
+  const { pending: activeScan, ...previous } = trackers.get(key) ?? {};
   const profile = { ...previous, email, tokens, needsConsent: false, lastError: null, sessionDigest: digest(id) };
-  vault.write(profile);
-  tracker = profile;
+  const next = new Map(trackers);
+  next.set(key, profile);
+  persist(next);
+  trackers = next;
   return cookie(request, SESSION_COOKIE, id, SESSION_SECONDS);
 }
 
 export function getSession(request) {
   const id = readCookie(request, SESSION_COOKIE);
-  return id && tracker?.sessionDigest === digest(id) ? tracker : null;
+  if (!id) return null;
+  const hash = digest(id);
+  return currentTrackers().find(profile => profile.sessionDigest === hash) ?? null;
 }
 
 export function endSession(request) {
   const profile = getSession(request);
   if (profile) {
-    vault.clear();
-    tracker = null;
-    pending.clear();
+    const next = new Map(trackers);
+    next.delete(profile.email.toLowerCase());
+    persist(next);
+    trackers = next;
   }
+  pending.delete(readCookie(request, STATE_COOKIE));
   return cookie(request, SESSION_COOKIE);
 }

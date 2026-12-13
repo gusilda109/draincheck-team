@@ -134,3 +134,18 @@ test('keeps forwarded Russian subscription receipts from different services sepa
   assert.equal(subscriptions.HireHi.last_charge_date, '2026-08-11');
   assert.equal(subscriptions.HireHi.renewal_date, '2026-09-11');
 });
+
+test('Russian fiscal receipt identifies the purchased add-on rather than the merchant', () => {
+  const body = 'Кассовый чек / Приход\nООО ЯНДЕКС ПЛЮС\nКогда\n11 дек 2026 15:16\nСколько\n499.00 ₽\nПодписка START на Кинопоиске 499.00 ₽ × 1.000 = 499.00 ₽\nВ том числе НДС 22% 89.98 ₽\nИтого 499.00 ₽';
+  const email = mail('start', '2026-12-12', 'Чек + (1) подарок', body, 'Яндекс Плюс <noreply@check.yandex.ru>');
+  const [result] = extractSubscriptions([email]);
+  assert.equal(result.name, 'START');
+  assert.equal(result.price, 499);
+  assert.equal(result.last_charge_date, '2026-12-11');
+  assert.equal(result.frequency, 'Unknown');
+  assert.equal(result.renewal_date, null);
+  assert.equal(result.total_charges, 1);
+  assert.equal(extractSubscriptions([{ ...email, body: body.replace('Приход', 'Возврат прихода') }]).length, 0);
+  const previous = { ...email, messageId: 'previous', date: '2026-11-11T12:00:00Z', body: body.replace('11 дек', '11 ноя') };
+  assert.equal(extractSubscriptions([previous, email])[0].frequency, 'Monthly');
+});

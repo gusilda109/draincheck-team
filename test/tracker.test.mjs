@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentTracker, endSession, getSession, initializeTracker, saveTracker, startSession } from '../netlify/shared/crypto.mjs';
+import { currentTrackers, endSession, getSession, initializeTracker, saveTracker, startSession } from '../netlify/shared/crypto.mjs';
 import setup, { initializeOAuth } from '../netlify/functions/setup.mjs';
 
 const local = 'http://localhost:8899';
@@ -28,11 +28,19 @@ test('restores the same browser and extracted results after restart, then forget
   assert.equal(getSession(browser).tokens.refresh_token, tokens.refresh_token);
   assert.equal(getSession(browser).results.subscriptions[0].name, 'Netflix');
   assert.equal(getSession(browser).interval, 15);
-  assert.equal(startSession(request, 'other@example.com', tokens), null);
+  const otherCookie = startSession(request, 'other@example.com', { refresh_token: 'other-token' });
+  const other = new Request(local, { headers: { cookie: otherCookie.split(';')[0] } });
+  assert.equal(getSession(other).email, 'other@example.com');
+  assert.equal(getSession(other).results, undefined);
+  saveTracker(getSession(other), { results: { subscriptions: [{ name: 'Other' }] } });
+  initializeTracker(directory);
+  assert.equal(getSession(other).results.subscriptions[0].name, 'Other');
+  assert.equal(getSession(browser).results.subscriptions[0].name, 'Netflix');
   assert.equal(getSession(browser).email, 'owner@example.com');
 
   endSession(browser);
-  assert.equal(currentTracker(), null);
+  assert.equal(currentTrackers().length, 1);
+  assert.equal(getSession(other).email, 'other@example.com');
   assert.equal(saveTracker(tracker, { results: { subscriptions: ['stale'] } }), false);
   initializeTracker(directory);
   assert.equal(getSession(browser), null);

@@ -135,7 +135,7 @@ export function Settings({ account, data, updateInterval, sync, disconnect, work
         {data.needsConsent && <a className="button primary" href="/auth/google">Подключить снова</a>}
       </div>
       <div className="setting-row">
-        <div><h2><label htmlFor="sync-interval">Автообновление</label></h2><p>Работает, пока запущен DrainCheck. Вкладку можно закрыть.</p></div>
+        <div><h2><label htmlFor="sync-interval">Автообновление</label></h2><p>Работает, пока запущен eho. Вкладку можно закрыть.</p></div>
         <select id="sync-interval" value={data.interval ?? 60} onChange={event => updateInterval(event.target.value)} disabled={working}>
           {Object.entries(INTERVALS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>

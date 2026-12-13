@@ -37,7 +37,7 @@ function seal(credentials, password) {
 function unseal(buffer, password) {
   const header = magic.length;
   if (buffer.length <= header + 44 || buffer.length > 8192 || !buffer.subarray(0, header).equals(magic)) {
-    throw new Error('Файл доступа DrainCheck повреждён или имеет другой формат.');
+    throw new Error('Файл доступа eho повреждён или имеет другой формат.');
   }
   try {
     const salt = buffer.subarray(header, header + 16);

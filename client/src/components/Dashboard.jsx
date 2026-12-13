@@ -134,7 +134,7 @@ export default function Dashboard({ user, demo = false, onLogout }) {
                 <line x1="9" y1="21" x2="19" y2="21" stroke="#FF6B6B" strokeWidth="1" opacity="0.25" />
               </svg>
             </div>
-            <span className="font-display text-lg font-bold text-text-primary tracking-tight">Draincheck</span>
+            <span className="font-display text-lg font-bold text-text-primary tracking-tight">eho</span>
             {demo && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-body font-semibold bg-accent-coral/15 text-accent-coral border border-accent-coral/20 uppercase tracking-wide">Demo data</span>
             )}
